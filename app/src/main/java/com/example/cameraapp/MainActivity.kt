@@ -1400,7 +1400,8 @@ class MainActivity : AppCompatActivity() {
             val info = camera?.cameraInfo ?: return 1f / 3f
             val step = Camera2CameraInfo.from(info)
                 .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
-            step?.floatValue()?.takeIf { it > 0f } ?: (1f / 3f)
+            step?.let { it.numerator.toFloat() / it.denominator.toFloat() }
+                ?.takeIf { it > 0f } ?: (1f / 3f)
         } catch (e: Exception) {
             Log.w(TAG, "Exposure step unavailable", e)
             1f / 3f
