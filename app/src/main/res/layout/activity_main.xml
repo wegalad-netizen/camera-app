@@ -44,8 +44,8 @@
         android:padding="6dp"
         android:text="AE/AF LOCK"
         android:textColor="@color/amber"
-        android:textShadowColor="@color/shadow_dark"
-        android:textShadowRadius="1"
+        android:shadowColor="@color/shadow_dark"
+        android:shadowRadius="1"
         android:typeface="monospace"
         android:visibility="gone"
         app:layout_constraintEnd_toEndOf="parent"
@@ -63,8 +63,8 @@
         app:layout_constraintTop_toTopOf="parent">
 
         <Button android:id="@+id/flashButton" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/flash" android:textAllCaps="false" android:textColor="#FFD60A" />
-        <Button android:id="@+id/timerButton" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/timer" android:textAllCaps="false" android:textColor="@color/text_primary" android:textShadowColor="@color/shadow_dark" android:textShadowRadius="1" android:textShadowDx="1" android:textShadowDy="1" />
-        <Button android:id="@+id/torchButton" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/torch" android:textAllCaps="false" android:textColor="@color/text_primary" android:textShadowColor="@color/shadow_dark" android:textShadowRadius="1" android:textShadowDx="1" android:textShadowDy="1" />
+        <Button android:id="@+id/timerButton" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/timer" android:textAllCaps="false" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
+        <Button android:id="@+id/torchButton" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/torch" android:textAllCaps="false" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
 
     </LinearLayout>
 
@@ -99,9 +99,9 @@
                 android:paddingBottom="8dp"
                 android:paddingTop="4dp">
 
-                <Button android:id="@+id/recordButton" android:layout_width="0dp" android:layout_height="60dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/record_video" android:textAllCaps="false" android:textColor="@color/text_primary" android:textShadowColor="@color/shadow_dark" android:textShadowRadius="1" android:textShadowDx="1" android:textShadowDy="1" />
+                <Button android:id="@+id/recordButton" android:layout_width="0dp" android:layout_height="60dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/record_video" android:textAllCaps="false" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
                 <Button android:id="@+id/captureButton" android:layout_width="84dp" android:layout_height="84dp" android:background="@drawable/shutter" android:text="" android:textAllCaps="false" />
-                <Button android:id="@+id/switchButton" android:layout_width="0dp" android:layout_height="60dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/switch_camera" android:textAllCaps="false" android:textColor="@color/text_primary" android:textShadowColor="@color/shadow_dark" android:textShadowRadius="1" android:textShadowDx="1" android:textShadowDy="1" />
+                <Button android:id="@+id/switchButton" android:layout_width="0dp" android:layout_height="60dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/switch_camera" android:textAllCaps="false" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
 
             </LinearLayout>
 
@@ -112,10 +112,10 @@
                 android:gravity="center"
                 android:orientation="horizontal">
 
-                <Button android:id="@+id/gridButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/grid" android:textAllCaps="false" android:textColor="@color/text_primary" android:textShadowColor="@color/shadow_dark" android:textShadowRadius="1" android:textShadowDx="1" android:textShadowDy="1" />
-                <Button android:id="@+id/burstButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/burst" android:textAllCaps="false" android:textColor="@color/text_primary" android:textShadowColor="@color/shadow_dark" android:textShadowRadius="1" android:textShadowDx="1" android:textShadowDy="1" />
-                <Button android:id="@+id/stabilizerButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="Stabilizer" android:textAllCaps="false" android:textColor="@color/text_primary" android:textShadowColor="@color/shadow_dark" android:textShadowRadius="1" android:textShadowDx="1" android:textShadowDy="1" />
-                <Button android:id="@+id/digitalStabilizerButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="Digital" android:textAllCaps="false" android:textColor="@color/text_primary" android:textShadowColor="@color/shadow_dark" android:textShadowRadius="1" android:textShadowDx="1" android:textShadowDy="1" />
+                <Button android:id="@+id/gridButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/grid" android:textAllCaps="false" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
+                <Button android:id="@+id/burstButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/burst" android:textAllCaps="false" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
+                <Button android:id="@+id/stabilizerButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="Stabilizer" android:textAllCaps="false" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
+                <Button android:id="@+id/digitalStabilizerButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="Digital" android:textAllCaps="false" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
 
             </LinearLayout>
 
@@ -125,9 +125,9 @@
                 android:gravity="center"
                 android:orientation="horizontal">
 
-                <Button android:id="@+id/zoomOutButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/zoom_out" android:textColor="@color/text_primary" android:textShadowColor="@color/shadow_dark" android:textShadowRadius="1" android:textShadowDx="1" android:textShadowDy="1" />
-                <Button android:id="@+id/zoomInButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/zoom_in" android:textColor="@color/text_primary" android:textShadowColor="@color/shadow_dark" android:textShadowRadius="1" android:textShadowDx="1" android:textShadowDy="1" />
-                <Button android:id="@+id/updateButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="Updates" android:textAllCaps="false" android:textColor="@color/text_primary" android:textShadowColor="@color/shadow_dark" android:textShadowRadius="1" android:textShadowDx="1" android:textShadowDy="1" />
+                <Button android:id="@+id/zoomOutButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/zoom_out" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
+                <Button android:id="@+id/zoomInButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/zoom_in" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
+                <Button android:id="@+id/updateButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="Updates" android:textAllCaps="false" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
 
             </LinearLayout>
 
@@ -145,7 +145,7 @@
                 android:layout_marginTop="12dp"
                 android:text="Gemini (optional)"
                 android:textAllCaps="false"
-                android:textColor="@color/text_primary" android:textShadowColor="@color/shadow_dark" android:textShadowRadius="1" android:textShadowDx="1" android:textShadowDy="1"
+                android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1"
                 android:textStyle="bold" android:typeface="monospace" />
 
             <androidx.appcompat.widget.AppCompatSpinner
@@ -162,7 +162,7 @@
                 android:hint="Gemini API key (secure local; not committed)"
                 android:inputType="textPassword"
                 android:singleLine="true"
-                android:textColor="@color/text_primary" android:textShadowColor="@color/shadow_dark" android:textShadowRadius="1" android:textShadowDx="1" android:textShadowDy="1" />
+                android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
 
             <EditText
                 android:id="@+id/geminiModelInput"
@@ -171,7 +171,7 @@
                 android:layout_marginTop="4dp"
                 android:hint="Gemini model"
                 android:singleLine="true"
-                android:textColor="@color/text_primary" android:textShadowColor="@color/shadow_dark" android:textShadowRadius="1" android:textShadowDx="1" android:textShadowDy="1" />
+                android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
 
             <Button
                 android:id="@+id/geminiSaveButton"
