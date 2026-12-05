@@ -20,7 +20,13 @@ object PhotoFilters {
         SEPIA("Sepia", "sepia"),
         WARM("Warm", "warm"),
         COOL("Cool", "cool"),
-        VIVID("Vivid", "vivid");
+        VIVID("Vivid", "vivid"),
+        CYBER("Cyber", "cyber"),
+        NEON("Neon", "neon"),
+        INFERNO("Inferno", "inferno"),
+        FROST("Frost", "frost"),
+        NOIR("Noir", "noir"),
+        REDMAGIC("REDMAGIC", "signature");
 
         fun matrix(): ColorMatrix? = when (this) {
             NONE -> null
@@ -69,6 +75,96 @@ object PhotoFilters {
                             1.06f, 0f, 0f, 0f, -6f,
                             0f, 1.06f, 0f, 0f, -6f,
                             0f, 0f, 1.06f, 0f, -6f,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                )
+            }
+
+            // Teal-and-red split-tone look inspired by cyberpunk scenes.
+            CYBER -> ColorMatrix().apply {
+                setSaturation(1.25f)
+                postConcat(
+                    ColorMatrix(
+                        floatArrayOf(
+                            1.05f, 0f, 0.06f, 0f, -6f,
+                            0f, 1.00f, 0.04f, 0f, 2f,
+                            0.05f, 0f, 1.14f, 0f, 8f,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                )
+            }
+
+            // High-energy saturation and contrast for night scenes and RGB lighting.
+            NEON -> ColorMatrix().apply {
+                setSaturation(1.85f)
+                postConcat(
+                    ColorMatrix(
+                        floatArrayOf(
+                            1.12f, 0f, 0f, 0f, -10f,
+                            0f, 1.04f, 0f, 0f, -4f,
+                            0f, 0f, 1.18f, 0f, -2f,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                )
+            }
+
+            // Lava-warm reds with deeper blues for a dramatic gaming look.
+            INFERNO -> ColorMatrix().apply {
+                setSaturation(1.25f)
+                postConcat(
+                    ColorMatrix(
+                        floatArrayOf(
+                            1.22f, 0f, 0f, 0f, -8f,
+                            0f, 1.00f, 0f, 0f, -6f,
+                            0f, 0f, 0.78f, 0f, -10f,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                )
+            }
+
+            // Icy highlights with gently reduced saturation.
+            FROST -> ColorMatrix().apply {
+                setSaturation(0.88f)
+                postConcat(
+                    ColorMatrix(
+                        floatArrayOf(
+                            0.90f, 0f, 0f, 0f, -2f,
+                            0f, 1.02f, 0f, 0f, 4f,
+                            0f, 0f, 1.20f, 0f, 12f,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                )
+            }
+
+            // Punchy high-contrast monochrome.
+            NOIR -> ColorMatrix().apply {
+                setSaturation(0f)
+                postConcat(
+                    ColorMatrix(
+                        floatArrayOf(
+                            1.28f, 0f, 0f, 0f, -36f,
+                            0f, 1.28f, 0f, 0f, -36f,
+                            0f, 0f, 1.28f, 0f, -36f,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                )
+            }
+
+            // REDMAGIC profile: crisp contrast, saturated colour and a red bias.
+            REDMAGIC -> ColorMatrix().apply {
+                setSaturation(1.35f)
+                postConcat(
+                    ColorMatrix(
+                        floatArrayOf(
+                            1.16f, 0f, 0f, 0f, -12f,
+                            0f, 1.05f, 0f, 0f, -6f,
+                            0f, 0f, 0.92f, 0f, -2f,
                             0f, 0f, 0f, 1f, 0f
                         )
                     )

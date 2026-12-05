@@ -5,11 +5,15 @@ A native Android camera app written in Kotlin with CameraX. No web views.
 Features:
 - Edge-to-edge native camera UI with an animated shutter, live recording timer,
   zoom presets (1x / 2x / 5x), EV readout, and a custom launcher icon
-- Live camera preview with native B&W, Sepia, Warm, Cool, and Vivid filters
+- 12 native live looks: B&W, Sepia, Warm, Cool, Vivid, Cyber, Neon, Inferno,
+  Frost, Noir, REDMAGIC signature, and None (original)
 - Live color grading (brightness, contrast, saturation, warmth, tint)
+- Animated recording frame and REC badge, with a morphing record/stop button
+- Animated 3s/10s timer countdown overlay
 - RedMagic watermark on a separate saved copy; the original stays clean
-- Right-side Settings page for updates, watermark, and optional Gemini
+- Right-side Settings page for updates, watermark, Gemini, and hardware shutter
 - Photo capture, front/back camera, flash, torch, timer, burst, and grid
+- Optional volume-key shutter for photo capture and stopping video
 - Haptic, spring-based control motion and a soft viewfinder vignette
 - Night, HDR, Portrait, Auto, and Face Retouch extension modes when supported
 - Optical/electronic stabilization and optional preview stabilizer

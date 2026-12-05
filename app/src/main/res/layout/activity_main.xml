@@ -88,6 +88,72 @@
         app:layout_constraintStart_toStartOf="@+id/previewView"
         app:layout_constraintTop_toTopOf="@+id/previewView" />
 
+    <com.example.cameraapp.RecordingOverlayView
+        android:id="@+id/recordingOverlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:clickable="false"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <FrameLayout
+        android:id="@+id/countdownOverlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:clickable="false"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/countdownNumber"
+                android:layout_width="164dp"
+                android:layout_height="164dp"
+                android:background="@drawable/bg_countdown_ring"
+                android:elevation="12dp"
+                android:fontFamily="sans-serif-thin"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:text="3"
+                android:textColor="@color/text_primary"
+                android:textSize="78sp"
+                android:shadowColor="#B3000000"
+                android:shadowDx="0"
+                android:shadowDy="3"
+                android:shadowRadius="10" />
+
+            <TextView
+                android:id="@+id/countdownHint"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:letterSpacing="0.2"
+                android:shadowColor="@color/shadow_dark"
+                android:shadowRadius="4"
+                android:text="GET READY"
+                android:textColor="@color/amber"
+                android:textSize="10sp"
+                android:typeface="monospace" />
+
+        </LinearLayout>
+
+    </FrameLayout>
+
     <TextView
         android:id="@+id/lockBanner"
         android:layout_width="wrap_content"
@@ -128,6 +194,17 @@
             android:layout_width="8dp"
             android:layout_height="8dp"
             android:background="@drawable/bg_recording_dot" />
+
+        <TextView
+            android:id="@+id/recordingLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="7dp"
+            android:letterSpacing="0.14"
+            android:text="REC"
+            android:textColor="@color/recording_red"
+            android:textSize="10sp"
+            android:textStyle="bold" />
 
         <TextView
             android:id="@+id/recordingTime"
@@ -234,7 +311,7 @@
                 android:letterSpacing="0.12"
                 android:shadowColor="@color/shadow_dark"
                 android:shadowRadius="1"
-                android:text="FILTERS  ·  LIVE PREVIEW"
+                android:text="FILTERS  ·  12 LOOKS"
                 android:textColor="@color/text_secondary"
                 android:textSize="10sp"
                 android:typeface="monospace" />
@@ -244,11 +321,15 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:layout_marginBottom="8dp"
+                android:fadingEdgeLength="28dp"
+                android:overScrollMode="never"
+                android:requiresFadingEdge="horizontal"
                 android:scrollbars="none">
 
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <Button
@@ -280,6 +361,43 @@
                         android:id="@+id/filterVivid"
                         style="@style/FilterChip"
                         android:text="Vivid" />
+
+                    <Button
+                        android:id="@+id/filterCyber"
+                        style="@style/FilterChip"
+                        android:text="Cyber" />
+
+                    <Button
+                        android:id="@+id/filterNeon"
+                        style="@style/FilterChip"
+                        android:text="Neon" />
+
+                    <Button
+                        android:id="@+id/filterInferno"
+                        style="@style/FilterChip"
+                        android:text="Inferno" />
+
+                    <Button
+                        android:id="@+id/filterFrost"
+                        style="@style/FilterChip"
+                        android:text="Frost" />
+
+                    <Button
+                        android:id="@+id/filterNoir"
+                        style="@style/FilterChip"
+                        android:text="Noir" />
+
+                    <View
+                        android:layout_width="1dp"
+                        android:layout_height="22dp"
+                        android:layout_marginStart="2dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@color/surface_stroke" />
+
+                    <Button
+                        android:id="@+id/filterRedMagic"
+                        style="@style/FilterChip"
+                        android:text="REDMAGIC" />
 
                 </LinearLayout>
 
@@ -734,6 +852,36 @@
                         android:layout_height="48dp"
                         android:layout_marginTop="10dp"
                         android:text="REDMAGIC watermark"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        app:thumbTint="@color/switch_thumb"
+                        app:trackTint="@color/switch_track" />
+
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/settingsHardwareCard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_settings_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        style="@style/SettingsSection"
+                        android:text="Hardware shutter" />
+
+                    <TextView
+                        style="@style/SettingsBody"
+                        android:text="Volume Up/Down takes a photo, or stops an active video. Disable this if you want the volume keys to control media volume." />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/volumeShutterSwitch"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="10dp"
+                        android:text="Volume-key shutter"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp"
                         app:thumbTint="@color/switch_thumb"

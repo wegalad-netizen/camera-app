@@ -22,6 +22,7 @@ import android.util.Size
 import android.transition.AutoTransition
 import android.transition.TransitionManager
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
@@ -119,6 +120,10 @@ class MainActivity : AppCompatActivity() {
     private var recordingTicker: Runnable? = null
     private var recordingPulse: ObjectAnimator? = null
     private var lastZoomPreset: Float? = null
+    private val countdownHandler = Handler(Looper.getMainLooper())
+    private var countdownRunnable: Runnable? = null
+    private var countdownActive = false
+    private var volumeShutterOn = true
     private val digitalStabilizer = DigitalStabilizer { dx, dy -> applyDigitalShift(dx, dy) }
     private val settingsBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = closeSettingsPage()
@@ -156,10 +161,11 @@ class MainActivity : AppCompatActivity() {
 
         cameraExecutor = Executors.newSingleThreadExecutor()
         watermarkOn = WatermarkPrefs.enabled(this)
+        volumeShutterOn = CameraPrefs.volumeShutterEnabled(this)
         onBackPressedDispatcher.addCallback(this, settingsBackCallback)
 
         // Wire controls
-        binding.captureButton.setOnClickListener { shutter(); flashCapture() }
+        binding.captureButton.setOnClickListener { shutter() }
         binding.recordButton.setOnClickListener { v -> animatePress(v); toggleRecording() }
         binding.switchButton.setOnClickListener { v -> animatePress(v); switchCamera() }
         binding.flashButton.setOnClickListener { v -> animatePress(v); cycleFlash() }
@@ -332,7 +338,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun prepareInitialLabels() {
         binding.colorToggleButton.text = "Color adjust  \u25b8"
-        binding.recordButton.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_record_dot, 0, 0, 0)
+        setRecordButtonState(false, animated = false)
         binding.flashButton.text = "Flash: Off"
         binding.timerButton.text = "Timer"
         binding.torchButton.text = "Torch"
@@ -370,6 +376,12 @@ class MainActivity : AppCompatActivity() {
                 else "Watermark off"
             )
         }
+        binding.volumeShutterSwitch.isChecked = volumeShutterOn
+        binding.volumeShutterSwitch.setOnCheckedChangeListener { _, checked ->
+            volumeShutterOn = checked
+            CameraPrefs.setVolumeShutterEnabled(this, checked)
+            toast(if (checked) "Volume-key shutter on" else "Volume keys control media volume")
+        }
         binding.settingsButton.setOnClickListener { v ->
             animatePress(v)
             openSettingsPage()
@@ -391,6 +403,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openSettingsPage() {
         if (settingsOpen || isFinishing || isDestroyed) return
+        cancelCountdown()
         settingsOpen = true
         settingsBackCallback.isEnabled = true
 
@@ -415,6 +428,7 @@ class MainActivity : AppCompatActivity() {
         val cards = listOf(
             binding.settingsUpdatesCard,
             binding.settingsWatermarkCard,
+            binding.settingsHardwareCard,
             binding.settingsGeminiCard
         )
         cards.forEachIndexed { index, card ->
@@ -513,15 +527,23 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- Native filters (separate copy; original unchanged) ----------
 
+    private fun filterButtons(): Map<PhotoFilters.Filter, Button> = mapOf(
+        PhotoFilters.Filter.NONE to binding.filterNone,
+        PhotoFilters.Filter.BW to binding.filterBw,
+        PhotoFilters.Filter.SEPIA to binding.filterSepia,
+        PhotoFilters.Filter.WARM to binding.filterWarm,
+        PhotoFilters.Filter.COOL to binding.filterCool,
+        PhotoFilters.Filter.VIVID to binding.filterVivid,
+        PhotoFilters.Filter.CYBER to binding.filterCyber,
+        PhotoFilters.Filter.NEON to binding.filterNeon,
+        PhotoFilters.Filter.INFERNO to binding.filterInferno,
+        PhotoFilters.Filter.FROST to binding.filterFrost,
+        PhotoFilters.Filter.NOIR to binding.filterNoir,
+        PhotoFilters.Filter.REDMAGIC to binding.filterRedMagic
+    )
+
     private fun setupFilters() {
-        val buttons = mapOf(
-            PhotoFilters.Filter.NONE to binding.filterNone,
-            PhotoFilters.Filter.BW to binding.filterBw,
-            PhotoFilters.Filter.SEPIA to binding.filterSepia,
-            PhotoFilters.Filter.WARM to binding.filterWarm,
-            PhotoFilters.Filter.COOL to binding.filterCool,
-            PhotoFilters.Filter.VIVID to binding.filterVivid
-        )
+        val buttons = filterButtons()
         buttons.forEach { (filter, button) ->
             button.setOnClickListener { v ->
                 animatePress(v)
@@ -533,22 +555,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateFilterSelection() {
-        val buttons = mapOf(
-            PhotoFilters.Filter.NONE to binding.filterNone,
-            PhotoFilters.Filter.BW to binding.filterBw,
-            PhotoFilters.Filter.SEPIA to binding.filterSepia,
-            PhotoFilters.Filter.WARM to binding.filterWarm,
-            PhotoFilters.Filter.COOL to binding.filterCool,
-            PhotoFilters.Filter.VIVID to binding.filterVivid
-        )
+        val buttons = filterButtons()
         buttons.forEach { (filter, button) ->
             val selected = filter == activeFilter
+            val brand = filter == PhotoFilters.Filter.REDMAGIC
             button.isSelected = selected
             button.setTextColor(
-                if (selected) ContextCompat.getColor(this, R.color.amber)
-                else ContextCompat.getColor(this, R.color.text_primary)
+                ContextCompat.getColor(
+                    this,
+                    when {
+                        selected -> R.color.amber
+                        brand -> R.color.redmagic_red
+                        else -> R.color.text_primary
+                    }
+                )
             )
-            button.animate().alpha(if (selected) 1f else 0.76f).setDuration(180).start()
+            button.animate()
+                .alpha(if (selected) 1f else if (brand) 0.92f else 0.76f)
+                .setDuration(180)
+                .start()
         }
     }
 
@@ -639,11 +664,27 @@ class MainActivity : AppCompatActivity() {
         activeFilter = filter
         updateFilterSelection()
         updateLiveFilterState()
+        pulseLivePreview()
         if (filter == PhotoFilters.Filter.NONE) {
             toast(if (grading.isActive) "Live color grading" else "Filter off")
+        } else if (filter == PhotoFilters.Filter.REDMAGIC) {
+            toast("REDMAGIC signature look")
         } else {
             toast("Live ${filter.label} preview")
         }
+    }
+
+    /** A quick brightness pulse hides the instantaneous colour switch between looks. */
+    private fun pulseLivePreview() {
+        val view = binding.liveFilterView
+        if (view.visibility != View.VISIBLE) return
+        view.animate().cancel()
+        view.alpha = 0.58f
+        view.animate()
+            .alpha(1f)
+            .setDuration(240)
+            .setInterpolator(DecelerateInterpolator(1.2f))
+            .start()
     }
 
     private fun updateLiveFilterState() {
@@ -745,7 +786,9 @@ class MainActivity : AppCompatActivity() {
         val parts = mutableListOf<String>()
         if (activeFilter != PhotoFilters.Filter.NONE) parts.add(activeFilter.label)
         if (grading.isActive) parts.add("Color")
-        if (watermark) parts.add("REDMAGIC")
+        if (watermark && parts.none { it.equals("REDMAGIC", ignoreCase = true) }) {
+            parts.add("REDMAGIC")
+        }
         return if (parts.isEmpty()) "Original" else parts.joinToString(" + ")
     }
 
@@ -754,7 +797,7 @@ class MainActivity : AppCompatActivity() {
         if (activeFilter != PhotoFilters.Filter.NONE) parts.add(activeFilter.tag)
         if (grading.isActive) parts.add("graded")
         if (watermark) parts.add("redmagic")
-        return if (parts.isEmpty()) "copy" else parts.joinToString("_")
+        return if (parts.isEmpty()) "copy" else parts.distinct().joinToString("_")
     }
 
     private fun decodeEdited(
@@ -1424,21 +1467,88 @@ class MainActivity : AppCompatActivity() {
     // ---------- Shutter / photo / burst + timer ----------
 
     private fun shutter() {
-        if (timerSeconds <= 0) { takePhoto(); return }
-        val handler = Handler(Looper.getMainLooper())
-        var count = timerSeconds
-        toast("$count...")
-        val runnable = object : Runnable {
+        if (countdownActive) return
+        if (timerSeconds <= 0) {
+            takePhoto()
+            return
+        }
+        countdownActive = true
+        var remaining = timerSeconds
+        showCountdownNumber(remaining)
+        val tick = object : Runnable {
             override fun run() {
-                count--
-                if (count <= 0) takePhoto()
-                else { toast("$count..."); handler.postDelayed(this, 1000) }
+                if (!countdownActive) return
+                remaining--
+                if (remaining > 0) {
+                    showCountdownNumber(remaining)
+                    countdownHandler.postDelayed(this, 1000)
+                } else {
+                    finishCountdownAndCapture()
+                }
             }
         }
-        handler.postDelayed(runnable, 1000)
+        countdownRunnable = tick
+        countdownHandler.postDelayed(tick, 1000)
+    }
+
+    private fun showCountdownNumber(seconds: Int) {
+        val overlay = binding.countdownOverlay
+        if (overlay.visibility != View.VISIBLE) {
+            overlay.visibility = View.VISIBLE
+            overlay.alpha = 0f
+            overlay.animate()
+                .alpha(1f)
+                .setDuration(160)
+                .start()
+        }
+        val number = binding.countdownNumber
+        number.animate().cancel()
+        number.text = seconds.toString()
+        number.alpha = 0.15f
+        number.scaleX = 1.38f
+        number.scaleY = 1.38f
+        number.animate()
+            .alpha(1f)
+            .scaleX(1f).scaleY(1f)
+            .setDuration(260)
+            .setInterpolator(DecelerateInterpolator(1.8f))
+            .start()
+    }
+
+    private fun finishCountdownAndCapture() {
+        countdownActive = false
+        countdownRunnable = null
+        hideCountdownOverlay()
+        takePhoto()
+    }
+
+    private fun cancelCountdown() {
+        if (!countdownActive) return
+        countdownActive = false
+        countdownRunnable?.let { countdownHandler.removeCallbacks(it) }
+        countdownRunnable = null
+        hideCountdownOverlay()
+    }
+
+    private fun hideCountdownOverlay() {
+        val overlay = binding.countdownOverlay
+        if (overlay.visibility != View.VISIBLE) return
+        overlay.animate().cancel()
+        overlay.animate()
+            .alpha(0f)
+            .setDuration(180)
+            .withEndAction {
+                overlay.visibility = View.GONE
+                overlay.alpha = 1f
+                binding.countdownNumber.alpha = 1f
+                binding.countdownNumber.scaleX = 1f
+                binding.countdownNumber.scaleY = 1f
+            }
+            .start()
     }
 
     private fun takePhoto() {
+        flashCapture()
         val n = burstCount.coerceAtLeast(1)
         repeat(n) { takeSinglePhoto() }
     }
@@ -1518,12 +1628,7 @@ class MainActivity : AppCompatActivity() {
             when (event) {
                 is VideoRecordEvent.Start -> {
                     recording = true
-                    binding.recordButton.text = getString(R.string.stop_recording)
-                    binding.recordButton.setTextColor(ContextCompat.getColor(this, R.color.recording_red))
-                    binding.recordButton.setCompoundDrawablesWithIntrinsicBounds(
-                        R.drawable.ic_stop_square, 0, 0, 0
-                    )
-                    animatePress(binding.recordButton)
+                    setRecordButtonState(true, animated = true)
                     beginRecordingIndicator()
                 }
                 is VideoRecordEvent.Finalize -> {
@@ -1536,11 +1641,7 @@ class MainActivity : AppCompatActivity() {
                     recording = false
                     activeRecording = null
                     endRecordingIndicator()
-                    binding.recordButton.text = getString(R.string.record_video)
-                    binding.recordButton.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
-                    binding.recordButton.setCompoundDrawablesWithIntrinsicBounds(
-                        R.drawable.ic_record_dot, 0, 0, 0
-                    )
+                    setRecordButtonState(false, animated = true)
                     if (isLookActive() && !paused) {
                         binding.liveFilterView.visibility = View.VISIBLE
                     }
@@ -1552,6 +1653,46 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopRecording() {
         activeRecording?.stop()
+    }
+
+    /** Cross-fades the record button between its record and stop states. */
+    private fun setRecordButtonState(isRecording: Boolean, animated: Boolean) {
+        val apply = {
+            binding.recordButton.text =
+                getString(if (isRecording) R.string.stop_recording else R.string.record_video)
+            binding.recordButton.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (isRecording) R.color.recording_red else R.color.text_primary
+                )
+            )
+            binding.recordButton.setCompoundDrawablesWithIntrinsicBounds(
+                if (isRecording) R.drawable.ic_stop_square else R.drawable.ic_record_dot,
+                0,
+                0,
+                0
+            )
+        }
+        if (!animated) {
+            apply()
+            return
+        }
+        binding.recordButton.animate().cancel()
+        binding.recordButton.animate()
+            .alpha(0f)
+            .scaleX(0.94f).scaleY(0.94f)
+            .setDuration(90)
+            .withEndAction {
+                apply()
+                binding.recordButton.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                binding.recordButton.animate()
+                    .alpha(1f)
+                    .scaleX(1f).scaleY(1f)
+                    .setDuration(220)
+                    .setInterpolator(OvershootInterpolator(1.12f))
+                    .start()
+            }
+            .start()
     }
 
     private fun beginRecordingIndicator() {
@@ -1571,6 +1712,7 @@ class MainActivity : AppCompatActivity() {
             .setDuration(260)
             .setInterpolator(OvershootInterpolator(1.2f))
             .start()
+        binding.recordingOverlay.setRecording(true)
         startRecordingTicker()
     }
 
@@ -1619,6 +1761,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun endRecordingIndicator() {
         stopRecordingTicker()
+        binding.recordingOverlay.setRecording(false)
         val badge = binding.recordingBadge
         if (badge.visibility != View.VISIBLE) return
         badge.animate().cancel()
@@ -1642,9 +1785,36 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (volumeShutterOn && !settingsOpen &&
+            (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            if ((event?.repeatCount ?: 0) == 0) {
+                when {
+                    binding.filterPreviewContainer.visibility == View.VISIBLE -> hideFilterPreview()
+                    countdownActive -> Unit
+                    recording -> stopRecording()
+                    else -> shutter()
+                }
+            }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (volumeShutterOn && !settingsOpen &&
+            (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
     override fun onPause() {
         super.onPause()
         paused = true
+        cancelCountdown()
         if (recording) stopRecordingTicker()
         clearPendingLiveFrame()
         hideLiveFilterView()
@@ -1665,6 +1835,8 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         activeRecording?.stop()
+        countdownHandler.removeCallbacksAndMessages(null)
+        binding.recordingOverlay.setRecording(false)
         stopRecordingTicker()
         binding.recordingBadge.animate().cancel()
         previewHideHandler.removeCallbacksAndMessages(null)
