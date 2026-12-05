@@ -321,7 +321,7 @@ class MainActivity : AppCompatActivity() {
     // ---------- Feature mode spinner ----------
 
     private fun setupFeatureSpinner() {
-        val labels = arrayOf("Normal", "Night", "HDR", "Portrait")
+        val labels = arrayOf("Normal", "Night", "HDR", "Portrait", "Auto", "Face retouch")
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, labels)
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         binding.featureSpinner.adapter = adapter
@@ -331,6 +331,8 @@ class MainActivity : AppCompatActivity() {
                     1 -> ExtensionMode.NIGHT
                     2 -> ExtensionMode.HDR
                     3 -> ExtensionMode.BOKEH
+                    4 -> ExtensionMode.AUTO
+                    5 -> ExtensionMode.FACE_RETOUCH
                     else -> ExtensionMode.NONE
                 }
                 if (newMode != extensionMode) {
