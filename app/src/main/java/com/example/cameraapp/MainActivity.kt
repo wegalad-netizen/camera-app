@@ -21,6 +21,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import android.hardware.camera2.CameraMetadata
@@ -53,6 +54,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cameraExecutor: ExecutorService
 
     private var imageCapture: ImageCapture? = null
+    private var imageAnalysis: ImageAnalysis? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var camera: Camera? = null
     private var cameraSelector: CameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
@@ -67,6 +69,8 @@ class MainActivity : AppCompatActivity() {
     private var timerSeconds = 0
     private var burstCount = 1
     private var stabilizerOn = false
+    private var digitalOn = false
+    private val digitalStabilizer = DigitalStabilizer { dx, dy -> applyDigitalShift(dx, dy) }
 
     private val scaleDetector by lazy {
         ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -103,6 +107,7 @@ class MainActivity : AppCompatActivity() {
         binding.gridButton.setOnClickListener { toggleGrid() }
         binding.burstButton.setOnClickListener { cycleBurst() }
         binding.stabilizerButton.setOnClickListener { toggleStabilizer() }
+        binding.digitalStabilizerButton.setOnClickListener { toggleDigitalStabilizer() }
         binding.zoomInButton.setOnClickListener { zoomBy(1.5f) }
         binding.zoomOutButton.setOnClickListener { zoomBy(1f / 1.5f) }
         binding.updateButton.setOnClickListener { checkForUpdate(userInitiated = true) }
@@ -212,7 +217,11 @@ class MainActivity : AppCompatActivity() {
     ) {
         try {
             provider.unbindAll()
-            camera = provider.bindToLifecycle(this, selector, preview, imageCapture, videoCapture)
+            imageAnalysis = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
+                .apply { setAnalyzer(cameraExecutor, digitalStabilizer) }
+            camera = provider.bindToLifecycle(this, selector, preview, imageCapture, videoCapture, imageAnalysis)
         } catch (e: Exception) {
             Log.e(TAG, "3-use-case binding failed; falling back to photo only", e)
             try {
@@ -310,6 +319,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------- Stabilization ----------
+
+    private fun toggleDigitalStabilizer() {
+        digitalOn = !digitalOn
+        digitalStabilizer.active = digitalOn
+        binding.digitalStabilizerButton.text = if (digitalOn) "Digital stab: On" else "Digital stab"
+        if (!digitalOn) {
+            binding.previewView.scaleX = 1f
+            binding.previewView.scaleY = 1f
+            binding.previewView.translationX = 0f
+            binding.previewView.translationY = 0f
+        } else {
+            binding.previewView.scaleX = 1.08f
+            binding.previewView.scaleY = 1.08f
+        }
+    }
+
+    private fun applyDigitalShift(dx: Float, dy: Float) {
+        if (!digitalOn) return
+        val maxShift = 40f
+        binding.previewView.translationX = dx.coerceIn(-maxShift, maxShift)
+        binding.previewView.translationY = dy.coerceIn(-maxShift, maxShift)
+    }
+
 
     private fun toggleStabilizer() {
         stabilizerOn = !stabilizerOn
