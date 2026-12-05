@@ -114,6 +114,11 @@ object PhotoFilters {
     /** Returns a new filtered bitmap. The source bitmap is not modified. */
     fun apply(source: Bitmap, filter: Filter): Bitmap {
         val matrix = filter.matrix() ?: return source
+        return applyMatrix(source, matrix)
+    }
+
+    /** Applies any combined color matrix to a copy of the source bitmap. */
+    fun applyMatrix(source: Bitmap, matrix: ColorMatrix): Bitmap {
         val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             colorFilter = ColorMatrixColorFilter(matrix)

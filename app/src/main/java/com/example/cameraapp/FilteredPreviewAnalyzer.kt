@@ -26,6 +26,9 @@ class FilteredPreviewAnalyzer(
     var filter: PhotoFilters.Filter = PhotoFilters.Filter.NONE
 
     @Volatile
+    var grading: ColorGrading = ColorGrading()
+
+    @Volatile
     var mirror: Boolean = false
 
     @Volatile
@@ -40,7 +43,8 @@ class FilteredPreviewAnalyzer(
             stabilizer.process(image)
 
             val active = filter
-            if (!live || active == PhotoFilters.Filter.NONE) return
+            val grade = grading
+            if (!live || (active == PhotoFilters.Filter.NONE && !grade.isActive)) return
 
             val now = SystemClock.elapsedRealtime()
             if (processing || now - lastFrameAt < MIN_FRAME_INTERVAL_MS) return
@@ -59,7 +63,7 @@ class FilteredPreviewAnalyzer(
                     else Bitmap.createBitmap(source, 0, 0, source.width, source.height, transform, true)
                 if (upright !== source) source.recycle()
 
-                val matrix = active.matrix()
+                val matrix = grade.combinedWith(active)
                 if (matrix == null) {
                     if (!upright.isRecycled) upright.recycle()
                     return

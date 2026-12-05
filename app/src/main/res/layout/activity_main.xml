@@ -146,6 +146,136 @@
 
             </HorizontalScrollView>
 
+            <!-- Manual color grading (live preview + saved copy) -->
+            <Button
+                android:id="@+id/colorToggleButton"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:background="@android:color/transparent"
+                android:shadowColor="@color/shadow_dark"
+                android:shadowDx="1"
+                android:shadowDy="1"
+                android:shadowRadius="1"
+                android:text="Color adjust"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary" />
+
+            <LinearLayout
+                android:id="@+id/colorPanel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView style="@style/ColorLabel" android:text="Brightness" />
+
+                    <SeekBar
+                        android:id="@+id/colorBrightness"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:max="100"
+                        android:progress="50" />
+
+                    <TextView android:id="@+id/colorBrightnessValue" style="@style/ColorValue" android:text="0" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView style="@style/ColorLabel" android:text="Contrast" />
+
+                    <SeekBar
+                        android:id="@+id/colorContrast"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:max="100"
+                        android:progress="50" />
+
+                    <TextView android:id="@+id/colorContrastValue" style="@style/ColorValue" android:text="0" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView style="@style/ColorLabel" android:text="Saturation" />
+
+                    <SeekBar
+                        android:id="@+id/colorSaturation"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:max="100"
+                        android:progress="50" />
+
+                    <TextView android:id="@+id/colorSaturationValue" style="@style/ColorValue" android:text="0" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView style="@style/ColorLabel" android:text="Warmth" />
+
+                    <SeekBar
+                        android:id="@+id/colorWarmth"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:max="100"
+                        android:progress="50" />
+
+                    <TextView android:id="@+id/colorWarmthValue" style="@style/ColorValue" android:text="0" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView style="@style/ColorLabel" android:text="Tint" />
+
+                    <SeekBar
+                        android:id="@+id/colorTint"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:max="100"
+                        android:progress="50" />
+
+                    <TextView android:id="@+id/colorTintValue" style="@style/ColorValue" android:text="0" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/colorResetButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:background="@android:color/transparent"
+                    android:shadowColor="@color/shadow_dark"
+                    android:shadowDx="1"
+                    android:shadowDy="1"
+                    android:shadowRadius="1"
+                    android:text="Reset color"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary" />
+
+            </LinearLayout>
 
             <!-- Shutter row -->
             <LinearLayout

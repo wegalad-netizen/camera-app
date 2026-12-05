@@ -85,6 +85,7 @@ class MainActivity : AppCompatActivity() {
     private var geminiMode: GeminiPrefs.Mode = GeminiPrefs.Mode.OFF
     private var aeAfLocked = false
     private var activeFilter = PhotoFilters.Filter.NONE
+    private var grading = ColorGrading()
     private var previewBitmap: Bitmap? = null
     private val previewHideHandler = Handler(Looper.getMainLooper())
     private var filteredPreviewAnalyzer: FilteredPreviewAnalyzer? = null
@@ -146,6 +147,7 @@ class MainActivity : AppCompatActivity() {
 
         setupFeatureSpinner()
         setupFilters()
+        setupColorGrading()
         setupGemini()
         setupExposureSlider()
 
@@ -211,24 +213,87 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupColorGrading() {
+        binding.colorToggleButton.setOnClickListener {
+            val show = binding.colorPanel.visibility != View.VISIBLE
+            binding.colorPanel.visibility = if (show) View.VISIBLE else View.GONE
+        }
+        bindGradingSlider(binding.colorBrightness, binding.colorBrightnessValue) {
+            grading = grading.copy(brightness = it)
+        }
+        bindGradingSlider(binding.colorContrast, binding.colorContrastValue) {
+            grading = grading.copy(contrast = it)
+        }
+        bindGradingSlider(binding.colorSaturation, binding.colorSaturationValue) {
+            grading = grading.copy(saturation = it)
+        }
+        bindGradingSlider(binding.colorWarmth, binding.colorWarmthValue) {
+            grading = grading.copy(warmth = it)
+        }
+        bindGradingSlider(binding.colorTint, binding.colorTintValue) {
+            grading = grading.copy(tint = it)
+        }
+        binding.colorResetButton.setOnClickListener {
+            binding.colorBrightness.progress = 50
+            binding.colorContrast.progress = 50
+            binding.colorSaturation.progress = 50
+            binding.colorWarmth.progress = 50
+            binding.colorTint.progress = 50
+            grading = ColorGrading()
+            updateLiveFilterState()
+            toast("Color reset")
+        }
+    }
+
+    private fun bindGradingSlider(
+        seekBar: SeekBar,
+        valueView: android.widget.TextView,
+        onChange: (Float) -> Unit
+    ) {
+        seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                valueView.text = String.format(Locale.US, "%+d", progress - 50)
+                if (fromUser) {
+                    onChange((progress - 50) / 50f)
+                    updateLiveFilterState()
+                }
+            }
+
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+    }
+
+    private fun isLookActive(): Boolean =
+        activeFilter != PhotoFilters.Filter.NONE || grading.isActive
+
     private fun selectFilter(filter: PhotoFilters.Filter) {
         activeFilter = filter
-        filteredPreviewAnalyzer?.let {
-            it.filter = filter
-            it.live = filter != PhotoFilters.Filter.NONE
-        }
         updateFilterSelection()
+        updateLiveFilterState()
         if (filter == PhotoFilters.Filter.NONE) {
-            hideLiveFilterView()
-            toast("Filter off")
+            toast(if (grading.isActive) "Live color grading" else "Filter off")
         } else {
-            if (!recording && !paused) binding.liveFilterView.visibility = View.VISIBLE
             toast("Live ${filter.label} preview")
         }
     }
 
+    private fun updateLiveFilterState() {
+        val active = isLookActive()
+        filteredPreviewAnalyzer?.let {
+            it.filter = activeFilter
+            it.grading = grading
+            it.live = active
+        }
+        if (active) {
+            if (!recording && !paused) binding.liveFilterView.visibility = View.VISIBLE
+        } else {
+            hideLiveFilterView()
+        }
+    }
+
     private fun showLiveFilterFrame(bitmap: Bitmap) {
-        if (activeFilter == PhotoFilters.Filter.NONE || recording || paused || isFinishing || isDestroyed) {
+        if (!isLookActive() || recording || paused || isFinishing || isDestroyed) {
             bitmap.recycle()
             return
         }
@@ -237,7 +302,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun queueLiveFilterFrame(bitmap: Bitmap) {
-        if (paused || recording || activeFilter == PhotoFilters.Filter.NONE || isFinishing || isDestroyed) {
+        if (paused || recording || !isLookActive() || isFinishing || isDestroyed) {
             bitmap.recycle()
             return
         }
@@ -272,31 +337,52 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveFilteredCopy(originalUri: Uri, baseName: String) {
         val filter = activeFilter
-        if (filter == PhotoFilters.Filter.NONE) return
+        val grade = grading
+        if (filter == PhotoFilters.Filter.NONE && !grade.isActive) return
+        val label = lookLabel()
+        val tag = lookTag()
         cameraExecutor.execute {
             var filtered: Bitmap? = null
             try {
-                val result = decodeFiltered(originalUri, filter)
+                val result = decodeFiltered(originalUri, filter, grade)
                 filtered = result
-                saveFilteredBitmap(result, baseName, filter)
+                saveFilteredBitmap(result, baseName, tag)
                 val preview = makeFilterPreview(result)
                 runOnUiThread {
-                    toast("${filter.label} copy saved in CameraApp")
-                    showFilterPreview(preview, filter)
+                    toast("$label copy saved in CameraApp")
+                    showFilterPreview(preview, label)
                 }
             } catch (e: OutOfMemoryError) {
-                Log.e(TAG, "Filtered copy failed: out of memory", e)
-                runOnUiThread { toast("Photo too large to filter") }
+                Log.e(TAG, "Edited copy failed: out of memory", e)
+                runOnUiThread { toast("Photo too large to edit") }
             } catch (e: Exception) {
-                Log.e(TAG, "Filtered copy failed", e)
-                runOnUiThread { toast("Filtered copy failed") }
+                Log.e(TAG, "Edited copy failed", e)
+                runOnUiThread { toast("Edited copy failed") }
             } finally {
                 filtered?.recycle()
             }
         }
     }
 
-    private fun decodeFiltered(originalUri: Uri, filter: PhotoFilters.Filter): Bitmap {
+    private fun lookLabel(): String {
+        val parts = mutableListOf<String>()
+        if (activeFilter != PhotoFilters.Filter.NONE) parts.add(activeFilter.label)
+        if (grading.isActive) parts.add("Color")
+        return if (parts.isEmpty()) "Original" else parts.joinToString(" + ")
+    }
+
+    private fun lookTag(): String {
+        val parts = mutableListOf<String>()
+        if (activeFilter != PhotoFilters.Filter.NONE) parts.add(activeFilter.tag)
+        if (grading.isActive) parts.add("graded")
+        return if (parts.isEmpty()) "copy" else parts.joinToString("_")
+    }
+
+    private fun decodeFiltered(
+        originalUri: Uri,
+        filter: PhotoFilters.Filter,
+        grade: ColorGrading
+    ): Bitmap {
         val orientation = contentResolver.openInputStream(originalUri)?.use {
             PhotoFilters.readOrientation(it)
         } ?: android.media.ExifInterface.ORIENTATION_NORMAL
@@ -309,7 +395,9 @@ class MainActivity : AppCompatActivity() {
                     BitmapFactory.decodeStream(it, null, options)
                 } ?: throw IllegalStateException("Could not decode photo")
                 val oriented = PhotoFilters.orient(decoded, orientation)
-                val result = PhotoFilters.apply(oriented, filter)
+                val matrix = grade.combinedWith(filter)
+                    ?: return oriented
+                val result = PhotoFilters.applyMatrix(oriented, matrix)
                 if (result !== oriented) oriented.recycle()
                 return result
             } catch (e: OutOfMemoryError) {
@@ -320,8 +408,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveFilteredBitmap(bitmap: Bitmap, baseName: String, filter: PhotoFilters.Filter) {
-        val displayName = "IMG_${baseName}_${filter.tag}.jpg"
+    private fun saveFilteredBitmap(bitmap: Bitmap, baseName: String, tag: String) {
+        val displayName = "IMG_${baseName}_${tag}.jpg"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
@@ -367,12 +455,12 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun showFilterPreview(bitmap: Bitmap, filter: PhotoFilters.Filter) {
+    private fun showFilterPreview(bitmap: Bitmap, label: String) {
         previewHideHandler.removeCallbacksAndMessages(null)
         previewBitmap?.let { if (!it.isRecycled) it.recycle() }
         previewBitmap = bitmap
         binding.filterPreview.setImageBitmap(bitmap)
-        binding.filterPreviewLabel.text = "${filter.label} \u00b7 copy saved in CameraApp"
+        binding.filterPreviewLabel.text = "$label \u00b7 copy saved in CameraApp"
         binding.filterPreviewContainer.animate().cancel()
         binding.filterPreviewContainer.alpha = 0f
         binding.filterPreviewContainer.visibility = View.VISIBLE
@@ -552,7 +640,8 @@ class MainActivity : AppCompatActivity() {
                 queueLiveFilterFrame(bitmap)
             }.apply {
                 filter = activeFilter
-                live = activeFilter != PhotoFilters.Filter.NONE
+                grading = this@MainActivity.grading
+                live = this@MainActivity.isLookActive()
                 mirror = cameraSelector == CameraSelector.DEFAULT_FRONT_CAMERA
             }
             filteredPreviewAnalyzer = analyzer
@@ -877,8 +966,8 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getMainExecutor(this),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    if (activeFilter == PhotoFilters.Filter.NONE) toast("Photo saved")
-                    else toast("Photo saved (original kept)")
+                    if (isLookActive()) toast("Photo saved (original kept)")
+                    else toast("Photo saved")
                     output.savedUri?.let { saveFilteredCopy(it, name) }
                     applyGemini(output.savedUri)
                 }
@@ -899,9 +988,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun startRecording() {
         val videoCapture = videoCapture ?: run { toast("Video not available"); return }
-        if (activeFilter != PhotoFilters.Filter.NONE) {
+        if (isLookActive()) {
             hideLiveFilterView()
-            toast("Video records without filter")
+            toast("Video records without filter/color")
         }
         val name = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(System.currentTimeMillis())
 
@@ -940,7 +1029,7 @@ class MainActivity : AppCompatActivity() {
                     recording = false
                     activeRecording = null
                     binding.recordButton.text = getString(R.string.record_video)
-                    if (activeFilter != PhotoFilters.Filter.NONE && !paused) {
+                    if (isLookActive() && !paused) {
                         binding.liveFilterView.visibility = View.VISIBLE
                     }
                 }
@@ -969,7 +1058,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         paused = false
-        if (activeFilter != PhotoFilters.Filter.NONE && !recording) {
+        if (isLookActive() && !recording) {
             binding.liveFilterView.visibility = View.VISIBLE
         }
     }
