@@ -23,6 +23,11 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Preview
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
@@ -61,6 +66,7 @@ class MainActivity : AppCompatActivity() {
     private var flashMode: Int = ImageCapture.FLASH_MODE_OFF
     private var timerSeconds = 0
     private var burstCount = 1
+    private var stabilizerOn = false
 
     private val scaleDetector by lazy {
         ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -96,6 +102,7 @@ class MainActivity : AppCompatActivity() {
         binding.timerButton.setOnClickListener { cycleTimer() }
         binding.gridButton.setOnClickListener { toggleGrid() }
         binding.burstButton.setOnClickListener { cycleBurst() }
+        binding.stabilizerButton.setOnClickListener { toggleStabilizer() }
         binding.zoomInButton.setOnClickListener { zoomBy(1.5f) }
         binding.zoomOutButton.setOnClickListener { zoomBy(1f / 1.5f) }
         binding.updateButton.setOnClickListener { checkForUpdate(userInitiated = true) }
@@ -221,6 +228,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         updateExposureControls()
+        applyStabilization(stabilizerOn)
     }
 
     private fun switchCamera() {
@@ -299,6 +307,36 @@ class MainActivity : AppCompatActivity() {
             else -> 1
         }
         binding.burstButton.text = if (burstCount == 1) "Burst" else "Burst: x$burstCount"
+    }
+
+    // ---------- Stabilization ----------
+
+    private fun toggleStabilizer() {
+        stabilizerOn = !stabilizerOn
+        binding.stabilizerButton.text = if (stabilizerOn) "Stabilizer: On" else "Stabilizer"
+        applyStabilization(stabilizerOn)
+    }
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun applyStabilization(enabled: Boolean) {
+        val cam = camera ?: return
+        val videoMode =
+            if (enabled) CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
+            else CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+        val opticalMode =
+            if (enabled) CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON
+            else CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF
+
+        val options = CaptureRequestOptions.Builder()
+            .setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, videoMode)
+            .setCaptureRequestOption(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, opticalMode)
+            .build()
+
+        try {
+            Camera2CameraControl.from(cam.cameraControl).addCaptureRequestOptions(options)
+        } catch (e: Exception) {
+            Log.e(TAG, "Stabilization not supported", e)
+        }
     }
 
     // ---------- Zoom / focus / exposure ----------
