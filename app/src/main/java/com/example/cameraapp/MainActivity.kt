@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Color
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -16,14 +15,20 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
 import android.util.Size
+import android.transition.AutoTransition
+import android.transition.TransitionManager
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.SeekBar
-import android.widget.ImageView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.Camera
@@ -86,6 +91,8 @@ class MainActivity : AppCompatActivity() {
     private var aeAfLocked = false
     private var activeFilter = PhotoFilters.Filter.NONE
     private var grading = ColorGrading()
+    private var watermarkOn = true
+    private var settingsOpen = false
     private var previewBitmap: Bitmap? = null
     private val previewHideHandler = Handler(Looper.getMainLooper())
     private var filteredPreviewAnalyzer: FilteredPreviewAnalyzer? = null
@@ -95,6 +102,9 @@ class MainActivity : AppCompatActivity() {
     private var pendingLiveFrame: Bitmap? = null
     private var liveFramePostScheduled = false
     private val digitalStabilizer = DigitalStabilizer { dx, dy -> applyDigitalShift(dx, dy) }
+    private val settingsBackCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = closeSettingsPage()
+    }
 
     private val scaleDetector by lazy {
         ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -120,21 +130,23 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         cameraExecutor = Executors.newSingleThreadExecutor()
+        watermarkOn = WatermarkPrefs.enabled(this)
+        onBackPressedDispatcher.addCallback(this, settingsBackCallback)
 
         // Wire controls
         binding.captureButton.setOnClickListener { v -> animatePress(v); shutter(); flashCapture() }
         binding.recordButton.setOnClickListener { v -> animatePress(v); toggleRecording() }
-        binding.switchButton.setOnClickListener { switchCamera() }
-        binding.flashButton.setOnClickListener { cycleFlash() }
-        binding.torchButton.setOnClickListener { toggleTorch() }
-        binding.timerButton.setOnClickListener { cycleTimer() }
-        binding.gridButton.setOnClickListener { toggleGrid() }
-        binding.burstButton.setOnClickListener { cycleBurst() }
-        binding.stabilizerButton.setOnClickListener { toggleStabilizer() }
-        binding.digitalStabilizerButton.setOnClickListener { toggleDigitalStabilizer() }
-        binding.zoomInButton.setOnClickListener { zoomBy(1.5f) }
-        binding.zoomOutButton.setOnClickListener { zoomBy(1f / 1.5f) }
-        binding.updateButton.setOnClickListener { checkForUpdate(userInitiated = true) }
+        binding.switchButton.setOnClickListener { v -> animatePress(v); switchCamera() }
+        binding.flashButton.setOnClickListener { v -> animatePress(v); cycleFlash() }
+        binding.torchButton.setOnClickListener { v -> animatePress(v); toggleTorch() }
+        binding.timerButton.setOnClickListener { v -> animatePress(v); cycleTimer() }
+        binding.gridButton.setOnClickListener { v -> animatePress(v); toggleGrid() }
+        binding.burstButton.setOnClickListener { v -> animatePress(v); cycleBurst() }
+        binding.stabilizerButton.setOnClickListener { v -> animatePress(v); toggleStabilizer() }
+        binding.digitalStabilizerButton.setOnClickListener { v -> animatePress(v); toggleDigitalStabilizer() }
+        binding.zoomInButton.setOnClickListener { v -> animatePress(v); zoomBy(1.5f) }
+        binding.zoomOutButton.setOnClickListener { v -> animatePress(v); zoomBy(1f / 1.5f) }
+        binding.updateButton.setOnClickListener { v -> animatePress(v); checkForUpdate(userInitiated = true) }
 
         // Gesture shortcuts: tap focus + EV drag, long-press AE/AF lock, pinch zoom.
         binding.previewView.setOnTouchListener { _, event ->
@@ -149,7 +161,10 @@ class MainActivity : AppCompatActivity() {
         setupFilters()
         setupColorGrading()
         setupGemini()
+        setupSettingsPage()
         setupExposureSlider()
+        prepareInitialLabels()
+        animateEntrance()
 
         checkPermissionsAndStart()
 
@@ -164,16 +179,173 @@ class MainActivity : AppCompatActivity() {
         view.animate()
             .scaleX(0.90f).scaleY(0.90f)
             .setDuration(80)
-            .withEndAction { view.animate().scaleX(1f).scaleY(1f).setDuration(120).start() }
+            .withEndAction { view.animate().scaleX(1f).scaleY(1f).setDuration(140).start() }
             .start()
     }
 
+    private fun animateEntrance() {
+        val density = resources.displayMetrics.density
+        binding.topBar.alpha = 0f
+        binding.topBar.translationY = -16f * density
+        binding.controlsScroll.alpha = 0f
+        binding.controlsScroll.translationY = 28f * density
+        binding.root.post {
+            if (isFinishing || isDestroyed) return@post
+            binding.topBar.animate()
+                .alpha(1f).translationY(0f)
+                .setStartDelay(70)
+                .setDuration(320)
+                .setInterpolator(DecelerateInterpolator(1.6f))
+                .start()
+            binding.controlsScroll.animate()
+                .alpha(1f).translationY(0f)
+                .setStartDelay(150)
+                .setDuration(360)
+                .setInterpolator(DecelerateInterpolator(1.6f))
+                .start()
+        }
+    }
+
     private fun flashCapture() {
-        binding.previewView.animate().cancel()
-        binding.previewView.alpha = 1f
-        binding.previewView.animate().alpha(0.85f).setDuration(70).withEndAction {
-            binding.previewView.animate().alpha(1f).setDuration(110).start()
-        }.start()
+        listOf(binding.previewView, binding.liveFilterView).forEach { view ->
+            view.animate().cancel()
+            view.alpha = 1f
+            view.animate().alpha(0.82f).setDuration(70).withEndAction {
+                view.animate().alpha(1f).setDuration(120).start()
+            }.start()
+        }
+    }
+
+    private fun prepareInitialLabels() {
+        binding.colorToggleButton.text = "Color adjust  \u25b8"
+        binding.recordButton.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_record_dot, 0, 0, 0)
+        binding.flashButton.text = "Flash: Off"
+        binding.timerButton.text = "Timer"
+        binding.torchButton.text = "Torch"
+        binding.gridButton.text = "Grid"
+        binding.burstButton.text = "Burst"
+        binding.stabilizerButton.text = "Stabilizer"
+        binding.digitalStabilizerButton.text = "Digital"
+    }
+
+    private fun setControlActive(
+        view: Button,
+        active: Boolean,
+        inactiveColor: Int = R.color.text_primary
+    ) {
+        view.setTextColor(ContextCompat.getColor(this, if (active) R.color.amber else inactiveColor))
+    }
+
+    // ---------- Right-side settings page ----------
+
+    private fun setupSettingsPage() {
+        binding.watermarkSwitch.isChecked = watermarkOn
+        binding.watermarkSwitch.setOnCheckedChangeListener { _, checked ->
+            watermarkOn = checked
+            WatermarkPrefs.setEnabled(this, checked)
+            toast(
+                if (checked) "REDMAGIC watermark on (separate copy)"
+                else "Watermark off"
+            )
+        }
+        binding.settingsButton.setOnClickListener { v ->
+            animatePress(v)
+            openSettingsPage()
+        }
+        binding.settingsCloseButton.setOnClickListener { v ->
+            animatePress(v)
+            closeSettingsPage()
+        }
+        binding.settingsScrim.setOnClickListener { closeSettingsPage() }
+
+        val versionName = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+        } catch (e: Exception) {
+            "?"
+        }
+        binding.settingsVersion.text =
+            "CAMERA $versionName  \u00b7  ORIGINAL PHOTOS STAY CLEAN"
+    }
+
+    private fun openSettingsPage() {
+        if (settingsOpen || isFinishing || isDestroyed) return
+        settingsOpen = true
+        settingsBackCallback.isEnabled = true
+
+        binding.settingsPage.animate().cancel()
+        binding.settingsScrim.animate().cancel()
+        binding.settingsPage.visibility = View.VISIBLE
+        binding.settingsScrim.visibility = View.VISIBLE
+        binding.settingsPage.translationX = resources.displayMetrics.widthPixels.toFloat()
+        binding.settingsPage.alpha = 1f
+        binding.settingsScrim.alpha = 0f
+
+        binding.settingsScrim.animate()
+            .alpha(1f)
+            .setDuration(220)
+            .start()
+        binding.settingsPage.animate()
+            .translationX(0f)
+            .setDuration(320)
+            .setInterpolator(DecelerateInterpolator(1.8f))
+            .start()
+
+        val cards = listOf(
+            binding.settingsUpdatesCard,
+            binding.settingsWatermarkCard,
+            binding.settingsGeminiCard
+        )
+        cards.forEachIndexed { index, card ->
+            card.animate().cancel()
+            card.alpha = 0f
+            card.translationY = 18f * resources.displayMetrics.density
+            card.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay((90 + index * 60).toLong())
+                .setDuration(280)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
+    }
+
+    private fun closeSettingsPage() {
+        if (!settingsOpen) return
+        settingsOpen = false
+        settingsBackCallback.isEnabled = false
+        hideKeyboard()
+
+        val width = if (binding.settingsPage.width > 0) {
+            binding.settingsPage.width.toFloat()
+        } else {
+            resources.displayMetrics.widthPixels.toFloat()
+        }
+        binding.settingsPage.animate().cancel()
+        binding.settingsScrim.animate().cancel()
+        binding.settingsPage.animate()
+            .translationX(width)
+            .setDuration(260)
+            .setInterpolator(AccelerateInterpolator())
+            .withEndAction {
+                binding.settingsPage.visibility = View.GONE
+                binding.settingsPage.translationX = 0f
+                binding.settingsPage.alpha = 1f
+            }
+            .start()
+        binding.settingsScrim.animate()
+            .alpha(0f)
+            .setDuration(230)
+            .withEndAction {
+                if (!settingsOpen) binding.settingsScrim.visibility = View.GONE
+            }
+            .start()
+    }
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(binding.settingsPage.windowToken, 0)
+        binding.geminiKeyInput.clearFocus()
+        binding.geminiModelInput.clearFocus()
     }
 
     // ---------- Native filters (separate copy; original unchanged) ----------
@@ -206,17 +378,19 @@ class MainActivity : AppCompatActivity() {
             PhotoFilters.Filter.VIVID to binding.filterVivid
         )
         buttons.forEach { (filter, button) ->
+            val selected = filter == activeFilter
+            button.isSelected = selected
             button.setTextColor(
-                if (filter == activeFilter) ContextCompat.getColor(this, R.color.amber)
-                else Color.WHITE
+                if (selected) ContextCompat.getColor(this, R.color.amber)
+                else ContextCompat.getColor(this, R.color.text_primary)
             )
         }
     }
 
     private fun setupColorGrading() {
-        binding.colorToggleButton.setOnClickListener {
-            val show = binding.colorPanel.visibility != View.VISIBLE
-            binding.colorPanel.visibility = if (show) View.VISIBLE else View.GONE
+        binding.colorToggleButton.setOnClickListener { v ->
+            animatePress(v)
+            toggleColorPanel()
         }
         bindGradingSlider(binding.colorBrightness, binding.colorBrightnessValue) {
             grading = grading.copy(brightness = it)
@@ -233,7 +407,8 @@ class MainActivity : AppCompatActivity() {
         bindGradingSlider(binding.colorTint, binding.colorTintValue) {
             grading = grading.copy(tint = it)
         }
-        binding.colorResetButton.setOnClickListener {
+        binding.colorResetButton.setOnClickListener { v ->
+            animatePress(v)
             binding.colorBrightness.progress = 50
             binding.colorContrast.progress = 50
             binding.colorSaturation.progress = 50
@@ -243,6 +418,18 @@ class MainActivity : AppCompatActivity() {
             updateLiveFilterState()
             toast("Color reset")
         }
+        binding.colorToggleButton.text = "Color adjust  \u25b8"
+    }
+
+    private fun toggleColorPanel() {
+        val show = binding.colorPanel.visibility != View.VISIBLE
+        val transition = AutoTransition()
+        transition.setDuration(240)
+        TransitionManager.beginDelayedTransition(binding.controls, transition)
+        binding.colorPanel.visibility = if (show) View.VISIBLE else View.GONE
+        binding.colorToggleButton.isSelected = show
+        binding.colorToggleButton.text =
+            if (show) "Color adjust  \u25be" else "Color adjust  \u25b8"
     }
 
     private fun bindGradingSlider(
@@ -335,18 +522,19 @@ class MainActivity : AppCompatActivity() {
         binding.liveFilterView.visibility = View.GONE
     }
 
-    private fun saveFilteredCopy(originalUri: Uri, baseName: String) {
+    private fun saveEditedCopy(originalUri: Uri, baseName: String) {
         val filter = activeFilter
         val grade = grading
-        if (filter == PhotoFilters.Filter.NONE && !grade.isActive) return
-        val label = lookLabel()
-        val tag = lookTag()
+        val watermark = watermarkOn
+        if (!watermark && filter == PhotoFilters.Filter.NONE && !grade.isActive) return
+        val label = lookLabel(watermark)
+        val tag = lookTag(watermark)
         cameraExecutor.execute {
-            var filtered: Bitmap? = null
+            var edited: Bitmap? = null
             try {
-                val result = decodeFiltered(originalUri, filter, grade)
-                filtered = result
-                saveFilteredBitmap(result, baseName, tag)
+                val result = decodeEdited(originalUri, filter, grade, watermark)
+                edited = result
+                saveEditedBitmap(result, baseName, tag)
                 val preview = makeFilterPreview(result)
                 runOnUiThread {
                     toast("$label copy saved in CameraApp")
@@ -359,29 +547,32 @@ class MainActivity : AppCompatActivity() {
                 Log.e(TAG, "Edited copy failed", e)
                 runOnUiThread { toast("Edited copy failed") }
             } finally {
-                filtered?.recycle()
+                edited?.recycle()
             }
         }
     }
 
-    private fun lookLabel(): String {
+    private fun lookLabel(watermark: Boolean): String {
         val parts = mutableListOf<String>()
         if (activeFilter != PhotoFilters.Filter.NONE) parts.add(activeFilter.label)
         if (grading.isActive) parts.add("Color")
+        if (watermark) parts.add("REDMAGIC")
         return if (parts.isEmpty()) "Original" else parts.joinToString(" + ")
     }
 
-    private fun lookTag(): String {
+    private fun lookTag(watermark: Boolean): String {
         val parts = mutableListOf<String>()
         if (activeFilter != PhotoFilters.Filter.NONE) parts.add(activeFilter.tag)
         if (grading.isActive) parts.add("graded")
+        if (watermark) parts.add("redmagic")
         return if (parts.isEmpty()) "copy" else parts.joinToString("_")
     }
 
-    private fun decodeFiltered(
+    private fun decodeEdited(
         originalUri: Uri,
         filter: PhotoFilters.Filter,
-        grade: ColorGrading
+        grade: ColorGrading,
+        watermark: Boolean
     ): Bitmap {
         val orientation = contentResolver.openInputStream(originalUri)?.use {
             PhotoFilters.readOrientation(it)
@@ -396,10 +587,15 @@ class MainActivity : AppCompatActivity() {
                 } ?: throw IllegalStateException("Could not decode photo")
                 val oriented = PhotoFilters.orient(decoded, orientation)
                 val matrix = grade.combinedWith(filter)
-                    ?: return oriented
-                val result = PhotoFilters.applyMatrix(oriented, matrix)
-                if (result !== oriented) oriented.recycle()
-                return result
+                val adjusted = if (matrix == null) oriented else PhotoFilters.applyMatrix(oriented, matrix)
+                if (adjusted !== oriented) oriented.recycle()
+                if (!watermark) return adjusted
+
+                return try {
+                    PhotoWatermark.apply(adjusted)
+                } finally {
+                    adjusted.recycle()
+                }
             } catch (e: OutOfMemoryError) {
                 if (sampleSize >= 4) throw e
                 sampleSize *= 2
@@ -408,13 +604,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveFilteredBitmap(bitmap: Bitmap, baseName: String, tag: String) {
+    private fun saveEditedBitmap(bitmap: Bitmap, baseName: String, tag: String) {
         val displayName = "IMG_${baseName}_${tag}.jpg"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
                 put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-                // Same album as the original so the filter is visible in the gallery.
+                // Same album as the original so the edited/watermarked copy is visible.
                 put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/CameraApp")
             }
             val target = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
@@ -461,20 +657,43 @@ class MainActivity : AppCompatActivity() {
         previewBitmap = bitmap
         binding.filterPreview.setImageBitmap(bitmap)
         binding.filterPreviewLabel.text = "$label \u00b7 copy saved in CameraApp"
-        binding.filterPreviewContainer.animate().cancel()
-        binding.filterPreviewContainer.alpha = 0f
-        binding.filterPreviewContainer.visibility = View.VISIBLE
-        binding.filterPreviewContainer.animate().alpha(1f).setDuration(180).start()
-        previewHideHandler.postDelayed({ hideFilterPreview() }, 2200)
+        val container = binding.filterPreviewContainer
+        container.animate().cancel()
+        container.alpha = 0f
+        container.scaleX = 0.96f
+        container.scaleY = 0.96f
+        container.visibility = View.VISIBLE
+        container.animate()
+            .alpha(1f).scaleX(1f).scaleY(1f)
+            .setDuration(220)
+            .setInterpolator(DecelerateInterpolator(1.6f))
+            .start()
+        previewHideHandler.postDelayed({ hideFilterPreview() }, 2800)
     }
 
     private fun hideFilterPreview() {
         previewHideHandler.removeCallbacksAndMessages(null)
-        binding.filterPreviewContainer.animate().cancel()
-        binding.filterPreviewContainer.visibility = View.GONE
-        binding.filterPreview.setImageDrawable(null)
-        previewBitmap?.let { if (!it.isRecycled) it.recycle() }
-        previewBitmap = null
+        val container = binding.filterPreviewContainer
+        if (container.visibility != View.VISIBLE) {
+            binding.filterPreview.setImageDrawable(null)
+            previewBitmap?.let { if (!it.isRecycled) it.recycle() }
+            previewBitmap = null
+            return
+        }
+        container.animate().cancel()
+        container.animate()
+            .alpha(0f).scaleX(0.98f).scaleY(0.98f)
+            .setDuration(150)
+            .withEndAction {
+                container.visibility = View.GONE
+                container.alpha = 1f
+                container.scaleX = 1f
+                container.scaleY = 1f
+                binding.filterPreview.setImageDrawable(null)
+                previewBitmap?.let { if (!it.isRecycled) it.recycle() }
+                previewBitmap = null
+            }
+            .start()
     }
 
     // ---------- Optional Gemini (original photo unchanged) ----------
@@ -507,10 +726,9 @@ class MainActivity : AppCompatActivity() {
                 else -> 0
             }
         )
-        binding.geminiSaveButton.setOnClickListener { saveGemini() }
-        binding.settingsButton.setOnClickListener {
-            val show = binding.geminiSettings.visibility != android.view.View.VISIBLE
-            binding.geminiSettings.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+        binding.geminiSaveButton.setOnClickListener { v ->
+            animatePress(v)
+            saveGemini()
         }
     }
 
@@ -726,6 +944,7 @@ class MainActivity : AppCompatActivity() {
             ImageCapture.FLASH_MODE_ON -> "Flash: On"
             else -> "Flash: Off"
         }
+        setControlActive(binding.flashButton, flashMode != ImageCapture.FLASH_MODE_OFF)
     }
 
     private fun toggleTorch() {
@@ -734,6 +953,7 @@ class MainActivity : AppCompatActivity() {
         torchOn = !torchOn
         camera?.cameraControl?.enableTorch(torchOn)
         binding.torchButton.text = if (torchOn) "Torch: On" else "Torch"
+        setControlActive(binding.torchButton, torchOn)
     }
 
     private fun cycleTimer() {
@@ -743,10 +963,14 @@ class MainActivity : AppCompatActivity() {
             else -> 0
         }
         binding.timerButton.text = if (timerSeconds == 0) "Timer" else "Timer: ${timerSeconds}s"
+        setControlActive(binding.timerButton, timerSeconds > 0)
     }
 
     private fun toggleGrid() {
-        binding.gridOverlay.showGrid = !binding.gridOverlay.showGrid
+        val show = !binding.gridOverlay.showGrid
+        binding.gridOverlay.showGrid = show
+        binding.gridButton.text = if (show) "Grid: On" else "Grid"
+        setControlActive(binding.gridButton, show, R.color.text_secondary)
     }
 
     private fun cycleBurst() {
@@ -756,6 +980,7 @@ class MainActivity : AppCompatActivity() {
             else -> 1
         }
         binding.burstButton.text = if (burstCount == 1) "Burst" else "Burst: x$burstCount"
+        setControlActive(binding.burstButton, burstCount > 1, R.color.text_secondary)
     }
 
     // ---------- Stabilization ----------
@@ -763,7 +988,8 @@ class MainActivity : AppCompatActivity() {
     private fun toggleDigitalStabilizer() {
         digitalOn = !digitalOn
         digitalStabilizer.active = digitalOn
-        binding.digitalStabilizerButton.text = if (digitalOn) "Digital stab: On" else "Digital stab"
+        binding.digitalStabilizerButton.text = if (digitalOn) "Digital: On" else "Digital"
+        setControlActive(binding.digitalStabilizerButton, digitalOn, R.color.text_secondary)
         if (!digitalOn) {
             binding.previewView.scaleX = 1f
             binding.previewView.scaleY = 1f
@@ -785,7 +1011,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleStabilizer() {
         stabilizerOn = !stabilizerOn
-        binding.stabilizerButton.text = if (stabilizerOn) "Stabilizer: On" else "Stabilizer"
+        binding.stabilizerButton.text = if (stabilizerOn) "Stab: On" else "Stabilizer"
+        setControlActive(binding.stabilizerButton, stabilizerOn, R.color.text_secondary)
         applyStabilization(stabilizerOn)
     }
 
@@ -888,13 +1115,31 @@ class MainActivity : AppCompatActivity() {
 
     private fun showReticle(x: Float, y: Float) {
         val r = binding.focusReticle
-        r.visibility = android.view.View.VISIBLE
+        r.animate().cancel()
+        r.visibility = View.VISIBLE
         r.x = x - r.width / 2f
         r.y = y - r.height / 2f
-        r.animate().alpha(0f).setDuration(600).withEndAction {
-            r.visibility = android.view.View.GONE
-            r.alpha = 1f
-        }.start()
+        r.alpha = 1f
+        r.scaleX = 1.35f
+        r.scaleY = 1.35f
+        r.animate()
+            .scaleX(1f).scaleY(1f)
+            .setDuration(180)
+            .setInterpolator(DecelerateInterpolator(1.8f))
+            .withEndAction {
+                r.animate()
+                    .alpha(0f)
+                    .setStartDelay(320)
+                    .setDuration(260)
+                    .withEndAction {
+                        r.visibility = View.GONE
+                        r.alpha = 1f
+                        r.scaleX = 1f
+                        r.scaleY = 1f
+                    }
+                    .start()
+            }
+            .start()
     }
 
     private fun setupExposureSlider() {
@@ -966,9 +1211,9 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getMainExecutor(this),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    if (isLookActive()) toast("Photo saved (original kept)")
+                    if (isLookActive() || watermarkOn) toast("Photo saved (original kept)")
                     else toast("Photo saved")
-                    output.savedUri?.let { saveFilteredCopy(it, name) }
+                    output.savedUri?.let { saveEditedCopy(it, name) }
                     applyGemini(output.savedUri)
                 }
 
@@ -1018,6 +1263,10 @@ class MainActivity : AppCompatActivity() {
                 is VideoRecordEvent.Start -> {
                     recording = true
                     binding.recordButton.text = getString(R.string.stop_recording)
+                    binding.recordButton.setTextColor(ContextCompat.getColor(this, R.color.recording_red))
+                    binding.recordButton.setCompoundDrawablesWithIntrinsicBounds(
+                        R.drawable.ic_stop_square, 0, 0, 0
+                    )
                 }
                 is VideoRecordEvent.Finalize -> {
                     if (event.error != VideoRecordEvent.Finalize.ERROR_NONE) {
@@ -1029,6 +1278,10 @@ class MainActivity : AppCompatActivity() {
                     recording = false
                     activeRecording = null
                     binding.recordButton.text = getString(R.string.record_video)
+                    binding.recordButton.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+                    binding.recordButton.setCompoundDrawablesWithIntrinsicBounds(
+                        R.drawable.ic_record_dot, 0, 0, 0
+                    )
                     if (isLookActive() && !paused) {
                         binding.liveFilterView.visibility = View.VISIBLE
                     }
