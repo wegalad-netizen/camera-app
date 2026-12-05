@@ -186,6 +186,10 @@ class MainActivity : AppCompatActivity() {
             }
         )
         binding.geminiSaveButton.setOnClickListener { saveGemini() }
+        binding.settingsButton.setOnClickListener {
+            val show = binding.geminiSettings.visibility != android.view.View.VISIBLE
+            binding.geminiSettings.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE
+        }
     }
 
     private fun saveGemini() {

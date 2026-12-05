@@ -64,6 +64,14 @@
 
         <Button android:id="@+id/flashButton" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/flash" android:textAllCaps="false" android:textColor="#FFD60A" />
         <Button android:id="@+id/timerButton" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/timer" android:textAllCaps="false" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
+        <ImageButton
+            android:id="@+id/settingsButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="Settings"
+            android:src="@android:drawable/ic_menu_preferences" />
+
         <Button android:id="@+id/torchButton" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/torch" android:textAllCaps="false" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
 
     </LinearLayout>
@@ -139,6 +147,12 @@
                 android:max="100" />
 
             <!-- Optional Gemini (default Off; original always unchanged) -->
+            <LinearLayout
+                android:id="@+id/geminiSettings"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -180,6 +194,8 @@
                 android:layout_marginTop="6dp"
                 android:text="Save Gemini"
                 android:textAllCaps="false" />
+
+            </LinearLayout>
 
         </LinearLayout>
 
