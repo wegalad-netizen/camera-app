@@ -102,8 +102,8 @@ class MainActivity : AppCompatActivity() {
         cameraExecutor = Executors.newSingleThreadExecutor()
 
         // Wire controls
-        binding.captureButton.setOnClickListener { shutter() }
-        binding.recordButton.setOnClickListener { toggleRecording() }
+        binding.captureButton.setOnClickListener { v -> animatePress(v); shutter(); flashCapture() }
+        binding.recordButton.setOnClickListener { v -> animatePress(v); toggleRecording() }
         binding.switchButton.setOnClickListener { switchCamera() }
         binding.flashButton.setOnClickListener { cycleFlash() }
         binding.torchButton.setOnClickListener { toggleTorch() }
@@ -131,6 +131,25 @@ class MainActivity : AppCompatActivity() {
 
         // Auto-check for app updates (does not block camera startup).
         checkForUpdate(userInitiated = false)
+    }
+
+    // ---------- UI animations ----------
+
+    private fun animatePress(view: View) {
+        view.animate().cancel()
+        view.animate()
+            .scaleX(0.90f).scaleY(0.90f)
+            .setDuration(80)
+            .withEndAction { view.animate().scaleX(1f).scaleY(1f).setDuration(120).start() }
+            .start()
+    }
+
+    private fun flashCapture() {
+        binding.previewView.animate().cancel()
+        binding.previewView.alpha = 1f
+        binding.previewView.animate().alpha(0.85f).setDuration(70).withEndAction {
+            binding.previewView.animate().alpha(1f).setDuration(110).start()
+        }.start()
     }
 
     // ---------- Optional Gemini (original photo unchanged) ----------
