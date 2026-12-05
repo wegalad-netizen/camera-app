@@ -3,6 +3,12 @@ plugins {
     id "org.jetbrains.kotlin.android"
 }
 
+// Stable signing key, provided by GitHub Actions secrets. Without it, debug
+// builds use a throwaway CI debug key and updates fail with a package conflict.
+def stableKeystorePath = System.getenv("KEYSTORE_PATH")
+def stableKeystoreFile = stableKeystorePath ? file(stableKeystorePath) : null
+def hasStableKeystore = stableKeystoreFile != null && stableKeystoreFile.exists()
+
 android {
     namespace "com.example.cameraapp"
     compileSdk 34
@@ -11,11 +17,30 @@ android {
         applicationId "com.example.cameraapp"
         minSdk 24
         targetSdk 34
-        versionCode 8
-        versionName "1.7"
+        versionCode 9
+        versionName "1.8"
+    }
+
+    signingConfigs {
+        if (hasStableKeystore) {
+            stable {
+                storeFile stableKeystoreFile
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+                storeType "PKCS12"
+                enableV1Signing true
+                enableV2Signing true
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            if (hasStableKeystore) {
+                signingConfig signingConfigs.stable
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
