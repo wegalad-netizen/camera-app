@@ -35,6 +35,15 @@ class DigitalStabilizer(
 
     override fun analyze(image: ImageProxy) {
         try {
+            process(image)
+        } finally {
+            image.close()
+        }
+    }
+
+    /** Processes a frame without closing it, so one analyzer can share the ImageProxy. */
+    fun process(image: ImageProxy) {
+        try {
             if (!active) return
             val (cur, w, h) = toGrayscaleCenter(image)
             val p = prev
@@ -52,8 +61,6 @@ class DigitalStabilizer(
             prevH = h
         } catch (t: Throwable) {
             // ignore frames that can't be analyzed
-        } finally {
-            image.close()
         }
     }
 

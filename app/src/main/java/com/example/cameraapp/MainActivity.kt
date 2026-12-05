@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
+import android.util.Size
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
@@ -86,6 +87,12 @@ class MainActivity : AppCompatActivity() {
     private var activeFilter = PhotoFilters.Filter.NONE
     private var previewBitmap: Bitmap? = null
     private val previewHideHandler = Handler(Looper.getMainLooper())
+    private var filteredPreviewAnalyzer: FilteredPreviewAnalyzer? = null
+    private var paused = false
+    private val liveFrameHandler = Handler(Looper.getMainLooper())
+    private val liveFrameLock = Any()
+    private var pendingLiveFrame: Bitmap? = null
+    private var liveFramePostScheduled = false
     private val digitalStabilizer = DigitalStabilizer { dx, dy -> applyDigitalShift(dx, dy) }
 
     private val scaleDetector by lazy {
@@ -181,9 +188,7 @@ class MainActivity : AppCompatActivity() {
         buttons.forEach { (filter, button) ->
             button.setOnClickListener { v ->
                 animatePress(v)
-                activeFilter = filter
-                updateFilterSelection()
-                toast(if (filter == PhotoFilters.Filter.NONE) "Filter off" else "${filter.label} filter selected")
+                selectFilter(filter)
             }
         }
         updateFilterSelection()
@@ -204,6 +209,65 @@ class MainActivity : AppCompatActivity() {
                 else Color.WHITE
             )
         }
+    }
+
+    private fun selectFilter(filter: PhotoFilters.Filter) {
+        activeFilter = filter
+        filteredPreviewAnalyzer?.let {
+            it.filter = filter
+            it.live = filter != PhotoFilters.Filter.NONE
+        }
+        updateFilterSelection()
+        if (filter == PhotoFilters.Filter.NONE) {
+            hideLiveFilterView()
+            toast("Filter off")
+        } else {
+            if (!recording && !paused) binding.liveFilterView.visibility = View.VISIBLE
+            toast("Live ${filter.label} preview")
+        }
+    }
+
+    private fun showLiveFilterFrame(bitmap: Bitmap) {
+        if (activeFilter == PhotoFilters.Filter.NONE || recording || paused || isFinishing || isDestroyed) {
+            bitmap.recycle()
+            return
+        }
+        binding.liveFilterView.setImageBitmap(bitmap)
+        binding.liveFilterView.visibility = View.VISIBLE
+    }
+
+    private fun queueLiveFilterFrame(bitmap: Bitmap) {
+        if (paused || recording || activeFilter == PhotoFilters.Filter.NONE || isFinishing || isDestroyed) {
+            bitmap.recycle()
+            return
+        }
+        synchronized(liveFrameLock) {
+            pendingLiveFrame?.let { if (!it.isRecycled) it.recycle() }
+            pendingLiveFrame = bitmap
+            if (liveFramePostScheduled) return
+            liveFramePostScheduled = true
+        }
+        liveFrameHandler.post {
+            val frame: Bitmap?
+            synchronized(liveFrameLock) {
+                frame = pendingLiveFrame
+                pendingLiveFrame = null
+                liveFramePostScheduled = false
+            }
+            frame?.let { showLiveFilterFrame(it) }
+        }
+    }
+
+    private fun clearPendingLiveFrame() {
+        synchronized(liveFrameLock) {
+            pendingLiveFrame?.let { if (!it.isRecycled) it.recycle() }
+            pendingLiveFrame = null
+        }
+    }
+
+    private fun hideLiveFilterView() {
+        binding.liveFilterView.setImageDrawable(null)
+        binding.liveFilterView.visibility = View.GONE
     }
 
     private fun saveFilteredCopy(originalUri: Uri, baseName: String) {
@@ -484,10 +548,28 @@ class MainActivity : AppCompatActivity() {
     ) {
         try {
             provider.unbindAll()
+            val analyzer = FilteredPreviewAnalyzer(digitalStabilizer) { bitmap ->
+                queueLiveFilterFrame(bitmap)
+            }.apply {
+                filter = activeFilter
+                live = activeFilter != PhotoFilters.Filter.NONE
+                mirror = cameraSelector == CameraSelector.DEFAULT_FRONT_CAMERA
+            }
+            filteredPreviewAnalyzer = analyzer
             imageAnalysis = ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setResolutionStrategy(
+                            ResolutionStrategy(
+                                Size(1280, 720),
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                            )
+                        )
+                        .build()
+                )
                 .build()
-                .apply { setAnalyzer(cameraExecutor, digitalStabilizer) }
+                .apply { setAnalyzer(cameraExecutor, analyzer) }
             camera = provider.bindToLifecycle(this, selector, preview, imageCapture, videoCapture, imageAnalysis)
         } catch (e: Exception) {
             Log.e(TAG, "3-use-case binding failed; falling back to photo only", e)
@@ -817,6 +899,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun startRecording() {
         val videoCapture = videoCapture ?: run { toast("Video not available"); return }
+        if (activeFilter != PhotoFilters.Filter.NONE) {
+            hideLiveFilterView()
+            toast("Video records without filter")
+        }
         val name = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(System.currentTimeMillis())
 
         val contentValues = ContentValues().apply {
@@ -854,6 +940,9 @@ class MainActivity : AppCompatActivity() {
                     recording = false
                     activeRecording = null
                     binding.recordButton.text = getString(R.string.record_video)
+                    if (activeFilter != PhotoFilters.Filter.NONE && !paused) {
+                        binding.liveFilterView.visibility = View.VISIBLE
+                    }
                 }
                 else -> {}
             }
@@ -870,12 +959,29 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
+    override fun onPause() {
+        super.onPause()
+        paused = true
+        clearPendingLiveFrame()
+        hideLiveFilterView()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        paused = false
+        if (activeFilter != PhotoFilters.Filter.NONE && !recording) {
+            binding.liveFilterView.visibility = View.VISIBLE
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         activeRecording?.stop()
         previewHideHandler.removeCallbacksAndMessages(null)
         previewBitmap?.let { if (!it.isRecycled) it.recycle() }
         previewBitmap = null
+        liveFrameHandler.removeCallbacksAndMessages(null)
+        clearPendingLiveFrame()
         cameraExecutor.shutdown()
     }
 
