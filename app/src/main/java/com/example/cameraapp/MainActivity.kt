@@ -226,7 +226,7 @@ class MainActivity : AppCompatActivity() {
                 toast("Update ${info.versionName} available")
                 UpdateChecker.downloadAndInstall(this, info)
             } else if (userInitiated) {
-                toast("You're up to date")
+                toast(UpdateChecker.lastError ?: "You're up to date")
             }
         }
     }

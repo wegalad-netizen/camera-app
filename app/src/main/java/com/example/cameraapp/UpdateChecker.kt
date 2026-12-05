@@ -18,6 +18,8 @@ import java.net.URL
 /** Checks GitHub Releases for a newer version and sideloads the update APK. */
 object UpdateChecker {
 
+    @Volatile var lastError: String? = null
+
     data class UpdateInfo(
         val versionCode: Int,
         val versionName: String,
@@ -32,6 +34,7 @@ object UpdateChecker {
         val appContext = context.applicationContext
         Thread {
             val info = try {
+                lastError = null
                 val text = httpGet(VERSION_URL)
                 val json = JSONObject(text)
                 val remote = UpdateInfo(
@@ -40,8 +43,13 @@ object UpdateChecker {
                     apkUrl = json.optString("apkUrl", "")
                 )
                 if (remote.versionCode > currentVersionCode(appContext) && remote.apkUrl.isNotEmpty()) remote
-                else null
+                else {
+                    lastError = "No newer version (remote=${remote.versionCode}, installed=${currentVersionCode(appContext)})"
+                    null
+                }
             } catch (e: Exception) {
+                lastError = "Update check failed: ${e.message}"
+                android.util.Log.e("UpdateChecker", "checkForUpdate failed", e)
                 null
             }
             Handler(Looper.getMainLooper()).post { onResult(info) }
@@ -55,6 +63,8 @@ object UpdateChecker {
             val apk = try {
                 downloadApk(appContext, info.apkUrl)
             } catch (e: Exception) {
+                lastError = "Download failed: ${e.message}"
+                android.util.Log.e("UpdateChecker", "download failed", e)
                 null
             }
             Handler(Looper.getMainLooper()).post {
