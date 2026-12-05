@@ -486,9 +486,10 @@ class MainActivity : AppCompatActivity() {
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, locked)
             .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, locked)
             .setCaptureRequestOption(
-                CaptureRequest.CONTROL_AF_TRIGGER,
-                if (locked) CameraMetadata.CONTROL_AF_TRIGGER_LOCKED else CameraMetadata.CONTROL_AF_TRIGGER_IDLE
+                CaptureRequest.CONTROL_AF_MODE,
+                if (locked) CameraMetadata.CONTROL_AF_MODE_OFF else CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
             )
+            .setCaptureRequestOption(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_CANCEL)
             .build()
         try { Camera2CameraControl.from(cam.cameraControl).addCaptureRequestOptions(options) }
         catch (e: Exception) { Log.e(TAG, "AE/AF lock not supported", e) }
