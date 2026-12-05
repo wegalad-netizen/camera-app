@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="text_primary">#FFFFFF</color>
+    <color name="control_backdrop">#73000000</color>
+    <color name="amber">#F5A623</color>
+    <color name="recording_red">#FF3B30</color>
+    <color name="focus_cyan">#00E5FF</color>
+    <color name="level_green">#00E676</color>
+    <color name="shadow_dark">#80000000</color>
+</resources>
