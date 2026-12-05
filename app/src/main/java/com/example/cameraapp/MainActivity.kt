@@ -6,9 +6,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -50,6 +52,8 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.core.content.ContextCompat
 import com.example.cameraapp.databinding.ActivityMainBinding
+import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.ExecutorService
@@ -80,6 +84,8 @@ class MainActivity : AppCompatActivity() {
     private var geminiMode: GeminiPrefs.Mode = GeminiPrefs.Mode.OFF
     private var aeAfLocked = false
     private var activeFilter = PhotoFilters.Filter.NONE
+    private var previewBitmap: Bitmap? = null
+    private val previewHideHandler = Handler(Looper.getMainLooper())
     private val digitalStabilizer = DigitalStabilizer { dx, dy -> applyDigitalShift(dx, dy) }
 
     private val scaleDetector by lazy {
@@ -129,6 +135,7 @@ class MainActivity : AppCompatActivity() {
             true
         }
         binding.previewView.setOnLongClickListener { toggleAeAfLock(); true }
+        binding.filterPreviewContainer.setOnClickListener { hideFilterPreview() }
 
         setupFeatureSpinner()
         setupFilters()
@@ -176,7 +183,7 @@ class MainActivity : AppCompatActivity() {
                 animatePress(v)
                 activeFilter = filter
                 updateFilterSelection()
-                toast(if (filter == PhotoFilters.Filter.NONE) "Filter off" else "${filter.label} filter: saved as copy")
+                toast(if (filter == PhotoFilters.Filter.NONE) "Filter off" else "${filter.label} filter selected")
             }
         }
         updateFilterSelection()
@@ -203,48 +210,119 @@ class MainActivity : AppCompatActivity() {
         val filter = activeFilter
         if (filter == PhotoFilters.Filter.NONE) return
         cameraExecutor.execute {
+            var filtered: Bitmap? = null
             try {
-                val orientation = contentResolver.openInputStream(originalUri)?.use {
-                    PhotoFilters.readOrientation(it)
-                } ?: android.media.ExifInterface.ORIENTATION_NORMAL
-
-                val decoded = contentResolver.openInputStream(originalUri)?.use {
-                    BitmapFactory.decodeStream(it)
-                } ?: throw IllegalStateException("Could not decode photo")
-
-                val oriented = PhotoFilters.orient(decoded, orientation)
-                val filtered = PhotoFilters.apply(oriented, filter)
-                if (filtered !== oriented) oriented.recycle()
-
-                try {
-                    val values = ContentValues().apply {
-                        put(MediaStore.MediaColumns.DISPLAY_NAME, "IMG_${baseName}_${filter.tag}.jpg")
-                        put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/CameraApp/Filtered")
-                        }
-                    }
-
-                    val target = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                        ?: throw IllegalStateException("MediaStore insert failed")
-                    try {
-                        val stream = contentResolver.openOutputStream(target)
-                            ?: throw IllegalStateException("Could not open output")
-                        stream.use { filtered.compress(Bitmap.CompressFormat.JPEG, 95, it) }
-                    } catch (e: Exception) {
-                        contentResolver.delete(target, null, null)
-                        throw e
-                    }
-                } finally {
-                    filtered.recycle()
+                val result = decodeFiltered(originalUri, filter)
+                filtered = result
+                saveFilteredBitmap(result, baseName, filter)
+                val preview = makeFilterPreview(result)
+                runOnUiThread {
+                    toast("${filter.label} copy saved in CameraApp")
+                    showFilterPreview(preview, filter)
                 }
-
-                runOnUiThread { toast("${filter.label} copy saved") }
+            } catch (e: OutOfMemoryError) {
+                Log.e(TAG, "Filtered copy failed: out of memory", e)
+                runOnUiThread { toast("Photo too large to filter") }
             } catch (e: Exception) {
                 Log.e(TAG, "Filtered copy failed", e)
                 runOnUiThread { toast("Filtered copy failed") }
+            } finally {
+                filtered?.recycle()
             }
         }
+    }
+
+    private fun decodeFiltered(originalUri: Uri, filter: PhotoFilters.Filter): Bitmap {
+        val orientation = contentResolver.openInputStream(originalUri)?.use {
+            PhotoFilters.readOrientation(it)
+        } ?: android.media.ExifInterface.ORIENTATION_NORMAL
+
+        var sampleSize = 1
+        while (true) {
+            try {
+                val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val decoded = contentResolver.openInputStream(originalUri)?.use {
+                    BitmapFactory.decodeStream(it, null, options)
+                } ?: throw IllegalStateException("Could not decode photo")
+                val oriented = PhotoFilters.orient(decoded, orientation)
+                val result = PhotoFilters.apply(oriented, filter)
+                if (result !== oriented) oriented.recycle()
+                return result
+            } catch (e: OutOfMemoryError) {
+                if (sampleSize >= 4) throw e
+                sampleSize *= 2
+                System.gc()
+            }
+        }
+    }
+
+    private fun saveFilteredBitmap(bitmap: Bitmap, baseName: String, filter: PhotoFilters.Filter) {
+        val displayName = "IMG_${baseName}_${filter.tag}.jpg"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                // Same album as the original so the filter is visible in the gallery.
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/CameraApp")
+            }
+            val target = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("MediaStore insert failed")
+            try {
+                val stream = contentResolver.openOutputStream(target)
+                    ?: throw IllegalStateException("Could not open output")
+                stream.use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+            } catch (e: Exception) {
+                contentResolver.delete(target, null, null)
+                throw e
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                "CameraApp"
+            )
+            if (!dir.exists() && !dir.mkdirs()) throw IllegalStateException("Could not create folder")
+            val file = File(dir, displayName)
+            FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+            MediaScannerConnection.scanFile(this, arrayOf(file.absolutePath), arrayOf("image/jpeg"), null)
+        }
+    }
+
+    private fun makeFilterPreview(source: Bitmap): Bitmap {
+        val longest = maxOf(source.width, source.height)
+        if (longest <= 1280) {
+            return source.copy(Bitmap.Config.ARGB_8888, false)
+                ?: throw IllegalStateException("Could not create preview")
+        }
+        val scale = 1280f / longest
+        return Bitmap.createScaledBitmap(
+            source,
+            (source.width * scale).toInt().coerceAtLeast(1),
+            (source.height * scale).toInt().coerceAtLeast(1),
+            true
+        )
+    }
+
+    private fun showFilterPreview(bitmap: Bitmap, filter: PhotoFilters.Filter) {
+        previewHideHandler.removeCallbacksAndMessages(null)
+        previewBitmap?.let { if (!it.isRecycled) it.recycle() }
+        previewBitmap = bitmap
+        binding.filterPreview.setImageBitmap(bitmap)
+        binding.filterPreviewLabel.text = "${filter.label} \u00b7 copy saved in CameraApp"
+        binding.filterPreviewContainer.animate().cancel()
+        binding.filterPreviewContainer.alpha = 0f
+        binding.filterPreviewContainer.visibility = View.VISIBLE
+        binding.filterPreviewContainer.animate().alpha(1f).setDuration(180).start()
+        previewHideHandler.postDelayed({ hideFilterPreview() }, 2200)
+    }
+
+    private fun hideFilterPreview() {
+        previewHideHandler.removeCallbacksAndMessages(null)
+        binding.filterPreviewContainer.animate().cancel()
+        binding.filterPreviewContainer.visibility = View.GONE
+        binding.filterPreview.setImageDrawable(null)
+        previewBitmap?.let { if (!it.isRecycled) it.recycle() }
+        previewBitmap = null
     }
 
     // ---------- Optional Gemini (original photo unchanged) ----------
@@ -795,6 +873,9 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         activeRecording?.stop()
+        previewHideHandler.removeCallbacksAndMessages(null)
+        previewBitmap?.let { if (!it.isRecycled) it.recycle() }
+        previewBitmap = null
         cameraExecutor.shutdown()
     }
 

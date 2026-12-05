@@ -106,7 +106,7 @@
                 android:letterSpacing="0.08"
                 android:shadowColor="@color/shadow_dark"
                 android:shadowRadius="1"
-                android:text="FILTERS · SAVED AS COPY"
+                android:text="FILTERS · COPY SAVED TO GALLERY"
                 android:textColor="@color/text_primary"
                 android:textSize="10sp"
                 android:typeface="monospace" />
@@ -237,5 +237,45 @@
         </LinearLayout>
 
     </ScrollView>
+
+    <!-- Filtered result preview: proves the saved copy and where it went -->
+    <LinearLayout
+        android:id="@+id/filterPreviewContainer"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="#D9000000"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="24dp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <ImageView
+            android:id="@+id/filterPreview"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:contentDescription="Filtered photo preview"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:id="@+id/filterPreviewLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@color/control_backdrop"
+            android:padding="8dp"
+            android:text="Filtered copy saved"
+            android:textColor="@color/amber"
+            android:textSize="14sp"
+            android:typeface="monospace" />
+
+    </LinearLayout>
+
 
 </androidx.constraintlayout.widget.ConstraintLayout>
