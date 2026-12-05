@@ -3,6 +3,7 @@ package com.example.cameraapp
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.os.SystemClock
@@ -19,7 +20,8 @@ import androidx.camera.core.ImageProxy
  */
 class FilteredPreviewAnalyzer(
     private val stabilizer: DigitalStabilizer,
-    private val onFrame: (Bitmap) -> Unit
+    private val onFrame: (Bitmap) -> Unit,
+    private val onHistogram: ((IntArray) -> Unit)? = null
 ) : ImageAnalysis.Analyzer {
 
     @Volatile
@@ -34,19 +36,29 @@ class FilteredPreviewAnalyzer(
     @Volatile
     var live: Boolean = false
 
+    @Volatile
+    var histogramEnabled: Boolean = false
+
     private var processing = false
     private var lastFrameAt = 0L
+    private var lastHistogramAt = 0L
 
     override fun analyze(image: ImageProxy) {
         try {
             // Keeps the optional digital stabilizer fed from the same frames.
             stabilizer.process(image)
 
+            val now = SystemClock.elapsedRealtime()
+            if (histogramEnabled && now - lastHistogramAt >= HISTOGRAM_INTERVAL_MS) {
+                lastHistogramAt = now
+                val bins = lumaHistogram(image)
+                if (bins != null) onHistogram?.invoke(bins)
+            }
+
             val active = filter
             val grade = grading
             if (!live || (active == PhotoFilters.Filter.NONE && !grade.isActive)) return
 
-            val now = SystemClock.elapsedRealtime()
             if (processing || now - lastFrameAt < MIN_FRAME_INTERVAL_MS) return
             processing = true
             lastFrameAt = now
@@ -87,8 +99,58 @@ class FilteredPreviewAnalyzer(
         }
     }
 
+    /**
+     * Samples the Y plane of the YUV frame directly. This avoids converting a
+     * bitmap just for the histogram and stays cheap at four updates per second.
+     */
+    private fun lumaHistogram(image: ImageProxy): IntArray? {
+        if (image.format != ImageFormat.YUV_420_888 || image.planes.isEmpty()) return null
+        return try {
+            val plane = image.planes[0]
+            val buffer = plane.buffer
+            val baseOffset = buffer.position()
+            val rowStride = plane.rowStride
+            val pixelStride = plane.pixelStride
+            val frameWidth = image.width
+            val frameHeight = image.height
+            if (rowStride <= 0 || pixelStride <= 0 || frameWidth <= 0 || frameHeight <= 0) {
+                return null
+            }
+
+            val bins = IntArray(HISTOGRAM_BINS)
+            val limit = buffer.limit()
+            var sampled = 0
+            var y = 0
+            while (y < frameHeight) {
+                val rowStart = baseOffset + y * rowStride
+                if (rowStart >= limit) break
+
+                var x = 0
+                while (x < frameWidth) {
+                    // Absolute reads keep the buffer position untouched for
+                    // CameraX's later YUV-to-bitmap conversion.
+                    val position = rowStart + x * pixelStride
+                    if (position >= limit) break
+                    val luma = buffer.get(position).toInt() and 0xFF
+                    bins[(luma * HISTOGRAM_BINS) ushr 8]++
+                    sampled++
+                    x += HISTOGRAM_SAMPLE_STEP
+                }
+                y += HISTOGRAM_SAMPLE_STEP
+            }
+            if (sampled == 0) null else bins
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
     private companion object {
         // ~20 fps is enough for a viewfinder while keeping CPU/heap pressure low.
         const val MIN_FRAME_INTERVAL_MS = 50L
+
+        // A 4 Hz histogram is smooth in the UI without touching every frame.
+        const val HISTOGRAM_INTERVAL_MS = 250L
+        const val HISTOGRAM_BINS = 64
+        const val HISTOGRAM_SAMPLE_STEP = 4
     }
 }

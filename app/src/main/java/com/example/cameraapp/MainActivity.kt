@@ -124,6 +124,11 @@ class MainActivity : AppCompatActivity() {
     private var countdownRunnable: Runnable? = null
     private var countdownActive = false
     private var volumeShutterOn = true
+    private var horizonOn = true
+    private var histogramOn = false
+    private var gridStyle = GridOverlay.Style.OFF
+    private val hudHandler = Handler(Looper.getMainLooper())
+    private var hudHideRunnable: Runnable? = null
     private val digitalStabilizer = DigitalStabilizer { dx, dy -> applyDigitalShift(dx, dy) }
     private val settingsBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = closeSettingsPage()
@@ -137,6 +142,7 @@ class MainActivity : AppCompatActivity() {
                     .coerceIn(state.minZoomRatio, state.maxZoomRatio)
                 camera?.cameraControl?.setZoomRatio(newRatio)
                 updateZoomUi(newRatio)
+                showZoomHud(newRatio)
                 return true
             }
         })
@@ -162,6 +168,9 @@ class MainActivity : AppCompatActivity() {
         cameraExecutor = Executors.newSingleThreadExecutor()
         watermarkOn = WatermarkPrefs.enabled(this)
         volumeShutterOn = CameraPrefs.volumeShutterEnabled(this)
+        horizonOn = CameraPrefs.horizonLevelEnabled(this)
+        histogramOn = CameraPrefs.histogramEnabled(this)
+        gridStyle = GridOverlay.Style.fromKey(CameraPrefs.gridStyle(this))
         onBackPressedDispatcher.addCallback(this, settingsBackCallback)
 
         // Wire controls
@@ -177,6 +186,9 @@ class MainActivity : AppCompatActivity() {
         binding.digitalStabilizerButton.setOnClickListener { v -> animatePress(v); toggleDigitalStabilizer() }
         binding.zoomInButton.setOnClickListener { v -> animatePress(v); zoomBy(1.5f) }
         binding.zoomOutButton.setOnClickListener { v -> animatePress(v); zoomBy(1f / 1.5f) }
+        binding.zoom1x.setOnClickListener { v -> animatePress(v); applyZoomPreset(1f) }
+        binding.zoom2x.setOnClickListener { v -> animatePress(v); applyZoomPreset(2f) }
+        binding.zoom5x.setOnClickListener { v -> animatePress(v); applyZoomPreset(5f) }
         binding.updateButton.setOnClickListener { v -> animatePress(v); checkForUpdate(userInitiated = true) }
 
         // Gesture shortcuts: tap focus + EV drag, long-press AE/AF lock, pinch zoom.
@@ -279,6 +291,8 @@ class MainActivity : AppCompatActivity() {
         binding.controlsScroll.alpha = 0f
         binding.controlsScroll.translationY = 28f * density
         binding.gridOverlay.alpha = 0f
+        binding.horizonLevel.alpha = 0f
+        binding.histogramView.alpha = 0f
         binding.viewfinderVignette.alpha = 0f
         listOf(binding.previewView, binding.liveFilterView).forEach { view ->
             view.alpha = 0f
@@ -304,6 +318,21 @@ class MainActivity : AppCompatActivity() {
                 .setStartDelay(120)
                 .setDuration(560)
                 .start()
+            if (horizonOn) {
+                binding.horizonLevel.animate()
+                    .alpha(1f)
+                    .setStartDelay(260)
+                    .setDuration(520)
+                    .setInterpolator(DecelerateInterpolator(1.4f))
+                    .start()
+            }
+            if (histogramOn) {
+                binding.histogramView.animate()
+                    .alpha(1f)
+                    .setStartDelay(320)
+                    .setDuration(420)
+                    .start()
+            }
             binding.topBar.animate()
                 .alpha(1f).translationY(0f)
                 .setStartDelay(80)
@@ -324,7 +353,7 @@ class MainActivity : AppCompatActivity() {
         flash.animate().cancel()
         flash.alpha = 0f
         flash.animate()
-            .alpha(0.26f)
+            .alpha(0.24f)
             .setDuration(55)
             .withEndAction {
                 flash.animate()
@@ -334,6 +363,55 @@ class MainActivity : AppCompatActivity() {
                     .start()
             }
             .start()
+
+        val vignette = binding.viewfinderVignette
+        vignette.animate().cancel()
+        vignette.animate()
+            .alpha(0.58f)
+            .setDuration(60)
+            .withEndAction {
+                vignette.animate()
+                    .alpha(1f)
+                    .setDuration(250)
+                    .setInterpolator(DecelerateInterpolator(1.2f))
+                    .start()
+            }
+            .start()
+        pulseCapturePreview()
+    }
+
+    /** Tiny viewfinder dip makes the capture feel physical without moving the UI. */
+    private fun pulseCapturePreview() {
+        val preview = binding.previewView
+        val previewBase = if (digitalOn) 1.08f else 1f
+        preview.animate().cancel()
+        preview.animate()
+            .scaleX(previewBase * 0.993f).scaleY(previewBase * 0.993f)
+            .setDuration(70)
+            .withEndAction {
+                preview.animate()
+                    .scaleX(previewBase).scaleY(previewBase)
+                    .setDuration(230)
+                    .setInterpolator(OvershootInterpolator(0.8f))
+                    .start()
+            }
+            .start()
+
+        val filtered = binding.liveFilterView
+        if (filtered.visibility == View.VISIBLE) {
+            filtered.animate().cancel()
+            filtered.animate()
+                .scaleX(0.993f).scaleY(0.993f)
+                .setDuration(70)
+                .withEndAction {
+                    filtered.animate()
+                        .scaleX(1f).scaleY(1f)
+                        .setDuration(230)
+                        .setInterpolator(OvershootInterpolator(0.8f))
+                        .start()
+                }
+                .start()
+        }
     }
 
     private fun prepareInitialLabels() {
@@ -342,7 +420,7 @@ class MainActivity : AppCompatActivity() {
         binding.flashButton.text = "Flash: Off"
         binding.timerButton.text = "Timer"
         binding.torchButton.text = "Torch"
-        binding.gridButton.text = "Grid"
+        binding.gridButton.text = gridStyle.label
         binding.burstButton.text = "Burst"
         binding.stabilizerButton.text = "Stabilizer"
         binding.digitalStabilizerButton.text = "Digital"
@@ -382,6 +460,18 @@ class MainActivity : AppCompatActivity() {
             CameraPrefs.setVolumeShutterEnabled(this, checked)
             toast(if (checked) "Volume-key shutter on" else "Volume keys control media volume")
         }
+        binding.horizonLevelSwitch.isChecked = horizonOn
+        binding.horizonLevelSwitch.setOnCheckedChangeListener { _, checked ->
+            horizonOn = checked
+            CameraPrefs.setHorizonLevelEnabled(this, checked)
+            updateHorizonEnabled(animated = true)
+        }
+        binding.histogramSwitch.isChecked = histogramOn
+        binding.histogramSwitch.setOnCheckedChangeListener { _, checked ->
+            histogramOn = checked
+            CameraPrefs.setHistogramEnabled(this, checked)
+            updateHistogramEnabled(animated = true)
+        }
         binding.settingsButton.setOnClickListener { v ->
             animatePress(v)
             openSettingsPage()
@@ -399,11 +489,16 @@ class MainActivity : AppCompatActivity() {
         }
         binding.settingsVersion.text =
             "CAMERA $versionName  \u00b7  ORIGINAL PHOTOS STAY CLEAN"
+
+        applyGridStyle(gridStyle, animated = false)
+        updateHorizonEnabled(animated = false)
+        updateHistogramEnabled(animated = false)
     }
 
     private fun openSettingsPage() {
         if (settingsOpen || isFinishing || isDestroyed) return
         cancelCountdown()
+        hideCameraHud()
         settingsOpen = true
         settingsBackCallback.isEnabled = true
 
@@ -421,13 +516,20 @@ class MainActivity : AppCompatActivity() {
             .start()
         binding.settingsPage.animate()
             .translationX(0f)
-            .setDuration(320)
-            .setInterpolator(DecelerateInterpolator(1.8f))
+            .setDuration(360)
+            .setInterpolator(OvershootInterpolator(0.55f))
+            .start()
+        binding.settingsCloseButton.rotation = -70f
+        binding.settingsCloseButton.animate()
+            .rotation(0f)
+            .setDuration(380)
+            .setInterpolator(OvershootInterpolator(1.1f))
             .start()
 
         val cards = listOf(
             binding.settingsUpdatesCard,
             binding.settingsWatermarkCard,
+            binding.settingsViewfinderCard,
             binding.settingsHardwareCard,
             binding.settingsGeminiCard
         )
@@ -473,6 +575,16 @@ class MainActivity : AppCompatActivity() {
             .alpha(if (open) 0.18f else 1f)
             .setDuration(260)
             .start()
+        binding.horizonLevel.animate().cancel()
+        binding.horizonLevel.animate()
+            .alpha(if (open) 0.08f else if (horizonOn) 1f else 0f)
+            .setDuration(260)
+            .start()
+        binding.histogramView.animate().cancel()
+        binding.histogramView.animate()
+            .alpha(if (open) 0.10f else if (histogramOn) 1f else 0f)
+            .setDuration(260)
+            .start()
         binding.topBar.animate().cancel()
         binding.topBar.animate()
             .alpha(if (open) 0.10f else 1f)
@@ -482,6 +594,151 @@ class MainActivity : AppCompatActivity() {
         binding.controlsScroll.animate()
             .alpha(if (open) 0.16f else 1f)
             .setDuration(240)
+            .start()
+    }
+
+    private fun updateHorizonEnabled(animated: Boolean) {
+        val view = binding.horizonLevel
+        view.animate().cancel()
+        if (horizonOn) {
+            view.visibility = View.VISIBLE
+            view.setActive(!paused)
+            val target = if (settingsOpen) 0.08f else 1f
+            if (animated) {
+                view.alpha = 0f
+                view.animate()
+                    .alpha(target)
+                    .setDuration(300)
+                    .setInterpolator(DecelerateInterpolator(1.4f))
+                    .start()
+            } else {
+                view.alpha = target
+            }
+        } else {
+            view.setActive(false)
+            if (animated) {
+                view.animate()
+                    .alpha(0f)
+                    .setDuration(200)
+                    .withEndAction {
+                        if (horizonOn || isFinishing || isDestroyed) return@withEndAction
+                        view.visibility = View.GONE
+                    }
+                    .start()
+            } else {
+                view.alpha = 0f
+                view.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun updateHistogramEnabled(animated: Boolean) {
+        filteredPreviewAnalyzer?.histogramEnabled = histogramOn
+        updateHudBottomMargin()
+        val view = binding.histogramView
+        view.animate().cancel()
+        if (histogramOn) {
+            view.visibility = View.VISIBLE
+            val target = if (settingsOpen) 0.10f else 1f
+            if (animated) {
+                view.alpha = 0f
+                view.animate()
+                    .alpha(target)
+                    .setDuration(280)
+                    .setInterpolator(DecelerateInterpolator(1.4f))
+                    .start()
+            } else {
+                view.alpha = target
+            }
+        } else {
+            if (animated) {
+                view.animate()
+                    .alpha(0f)
+                    .setDuration(180)
+                    .withEndAction {
+                        if (!histogramOn) {
+                            view.visibility = View.GONE
+                            view.clear()
+                        }
+                    }
+                    .start()
+            } else {
+                view.alpha = 0f
+                view.visibility = View.GONE
+                view.clear()
+            }
+        }
+    }
+
+    private fun showZoomHud(ratio: Float) {
+        val text = String.format(
+            Locale.US,
+            if (ratio < 10f) "%.1f\u00d7" else "%.0f\u00d7",
+            ratio
+        )
+        showCameraHud(text, 850L)
+    }
+
+    private fun updateHudBottomMargin() {
+        if (!::binding.isInitialized) return
+        val params = binding.cameraHud.layoutParams as
+            androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
+        val margin = ((if (histogramOn) 80 else 10) * resources.displayMetrics.density).toInt()
+        if (params.bottomMargin == margin) return
+        params.bottomMargin = margin
+        binding.cameraHud.layoutParams = params
+    }
+
+    private fun showCameraHud(message: String, holdMs: Long) {
+        if (settingsOpen || isFinishing || isDestroyed) return
+        updateHudBottomMargin()
+        val hud = binding.cameraHud
+        hudHideRunnable?.let { hudHandler.removeCallbacks(it) }
+        hud.animate().cancel()
+        if (hud.text.toString() != message) hud.text = message
+        if (hud.visibility != View.VISIBLE) {
+            hud.visibility = View.VISIBLE
+            hud.alpha = 0f
+            hud.translationY = 8f * resources.displayMetrics.density
+            hud.scaleX = 0.94f
+            hud.scaleY = 0.94f
+        }
+        hud.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .scaleX(1f).scaleY(1f)
+            .setDuration(180)
+            .setInterpolator(DecelerateInterpolator(1.5f))
+            .start()
+
+        val hide = Runnable {
+            hud.animate()
+                .alpha(0f)
+                .translationY(6f * resources.displayMetrics.density)
+                .scaleX(0.96f).scaleY(0.96f)
+                .setDuration(180)
+                .setInterpolator(AccelerateInterpolator())
+                .withEndAction {
+                    if (hud.alpha <= 0.01f) hud.visibility = View.GONE
+                }
+                .start()
+        }
+        hudHideRunnable = hide
+        hudHandler.postDelayed(hide, holdMs)
+    }
+
+    private fun hideCameraHud() {
+        hudHideRunnable?.let { hudHandler.removeCallbacks(it) }
+        hudHideRunnable = null
+        val hud = binding.cameraHud
+        if (hud.visibility != View.VISIBLE) return
+        hud.animate().cancel()
+        hud.animate()
+            .alpha(0f)
+            .setDuration(150)
+            .withEndAction {
+                if (hud.alpha <= 0.01f) hud.visibility = View.GONE
+            }
             .start()
     }
 
@@ -499,6 +756,12 @@ class MainActivity : AppCompatActivity() {
         }
         binding.settingsPage.animate().cancel()
         binding.settingsScrim.animate().cancel()
+        binding.settingsCloseButton.animate().cancel()
+        binding.settingsCloseButton.animate()
+            .rotation(70f)
+            .setDuration(220)
+            .setInterpolator(AccelerateInterpolator())
+            .start()
         binding.settingsPage.animate()
             .translationX(width)
             .setDuration(260)
@@ -767,7 +1030,6 @@ class MainActivity : AppCompatActivity() {
                 saveEditedBitmap(result, baseName, tag)
                 val preview = makeFilterPreview(result)
                 runOnUiThread {
-                    toast("$label copy saved in CameraApp")
                     showFilterPreview(preview, label)
                 }
             } catch (e: OutOfMemoryError) {
@@ -1086,13 +1348,22 @@ class MainActivity : AppCompatActivity() {
     ) {
         try {
             provider.unbindAll()
-            val analyzer = FilteredPreviewAnalyzer(digitalStabilizer) { bitmap ->
-                queueLiveFilterFrame(bitmap)
-            }.apply {
+            val analyzer = FilteredPreviewAnalyzer(
+                digitalStabilizer,
+                { bitmap -> queueLiveFilterFrame(bitmap) },
+                { bins ->
+                    runOnUiThread {
+                        if (histogramOn && !paused && !isFinishing && !isDestroyed) {
+                            binding.histogramView.submit(bins)
+                        }
+                    }
+                }
+            ).apply {
                 filter = activeFilter
                 grading = this@MainActivity.grading
                 live = this@MainActivity.isLookActive()
                 mirror = cameraSelector == CameraSelector.DEFAULT_FRONT_CAMERA
+                histogramEnabled = this@MainActivity.histogramOn
             }
             filteredPreviewAnalyzer = analyzer
             imageAnalysis = ImageAnalysis.Builder()
@@ -1200,10 +1471,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toggleGrid() {
-        val show = !binding.gridOverlay.showGrid
-        binding.gridOverlay.showGrid = show
-        binding.gridButton.text = if (show) "Grid: On" else "Grid"
-        setControlActive(binding.gridButton, show, R.color.text_secondary)
+        applyGridStyle(gridStyle.next(), animated = true)
+        CameraPrefs.setGridStyle(this, gridStyle.key)
+    }
+
+    private fun applyGridStyle(style: GridOverlay.Style, animated: Boolean) {
+        gridStyle = style
+        binding.gridOverlay.style = style
+        binding.gridOverlay.animate().cancel()
+        binding.gridButton.text = style.label
+        setControlActive(binding.gridButton, style != GridOverlay.Style.OFF, R.color.text_secondary)
+        if (!animated) {
+            binding.gridOverlay.alpha = 1f
+            return
+        }
+        val targetAlpha = if (settingsOpen) 0.18f else 1f
+        binding.gridOverlay.alpha = 0.22f
+        binding.gridOverlay.animate()
+            .alpha(targetAlpha)
+            .setDuration(320)
+            .setInterpolator(DecelerateInterpolator(1.5f))
+            .start()
     }
 
     private fun cycleBurst() {
@@ -1307,6 +1595,11 @@ class MainActivity : AppCompatActivity() {
         val newRatio = (state.zoomRatio * factor).coerceIn(state.minZoomRatio, state.maxZoomRatio)
         camera?.cameraControl?.setZoomRatio(newRatio)
         updateZoomUi(newRatio)
+        showZoomHud(newRatio)
+    }
+
+    private fun applyZoomPreset(ratio: Float) {
+        setZoomPreset(ratio)
     }
 
     private fun setZoomPreset(ratio: Float) {
@@ -1314,6 +1607,7 @@ class MainActivity : AppCompatActivity() {
         val target = ratio.coerceIn(state.minZoomRatio, state.maxZoomRatio)
         camera?.cameraControl?.setZoomRatio(target)
         updateZoomUi(target)
+        showZoomHud(target)
     }
 
     private fun updateZoomUi(ratio: Float) {
@@ -1324,7 +1618,8 @@ class MainActivity : AppCompatActivity() {
             binding.zoom5x to 5f
         )
         val nearest = buttons.minByOrNull { abs(it.second - ratio) }?.second ?: 1f
-        if (lastZoomPreset == nearest) return
+        val previous = lastZoomPreset
+        if (previous == nearest) return
         lastZoomPreset = nearest
         buttons.forEach { (button, value) ->
             val selected = value == nearest
@@ -1335,10 +1630,23 @@ class MainActivity : AppCompatActivity() {
                     if (selected) R.color.amber else R.color.text_secondary
                 )
             )
-            button.animate()
-                .alpha(if (selected) 1f else 0.82f)
-                .setDuration(170)
-                .start()
+            button.animate().cancel()
+            if (selected && previous != null) {
+                button.scaleX = 1.12f
+                button.scaleY = 1.12f
+                button.animate()
+                    .alpha(1f)
+                    .scaleX(1f).scaleY(1f)
+                    .setDuration(240)
+                    .setInterpolator(OvershootInterpolator(1.45f))
+                    .start()
+            } else {
+                button.animate()
+                    .alpha(if (selected) 1f else 0.82f)
+                    .scaleX(1f).scaleY(1f)
+                    .setDuration(170)
+                    .start()
+            }
         }
     }
 
@@ -1577,8 +1885,11 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getMainExecutor(this),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    if (isLookActive() || watermarkOn) toast("Photo saved (original kept)")
-                    else toast("Photo saved")
+                    if (isLookActive() || watermarkOn) {
+                        showCameraHud("SAVED \u00b7 ORIGINAL KEPT", 1400L)
+                    } else {
+                        showCameraHud("SAVED", 1100L)
+                    }
                     output.savedUri?.let { saveEditedCopy(it, name) }
                     applyGemini(output.savedUri)
                 }
@@ -1636,7 +1947,7 @@ class MainActivity : AppCompatActivity() {
                         Log.e(TAG, "Video capture failed: ${event.error}")
                         toast("Video capture failed")
                     } else {
-                        toast("Video saved")
+                        showCameraHud("VIDEO SAVED", 1400L)
                     }
                     recording = false
                     activeRecording = null
@@ -1815,6 +2126,8 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         paused = true
         cancelCountdown()
+        binding.horizonLevel.setActive(false)
+        hideCameraHud()
         if (recording) stopRecordingTicker()
         clearPendingLiveFrame()
         hideLiveFilterView()
@@ -1823,6 +2136,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         paused = false
+        binding.horizonLevel.setActive(horizonOn)
         if (recording) {
             binding.recordingBadge.visibility = View.VISIBLE
             startRecordingTicker()
@@ -1836,6 +2150,8 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
         activeRecording?.stop()
         countdownHandler.removeCallbacksAndMessages(null)
+        hudHandler.removeCallbacksAndMessages(null)
+        binding.horizonLevel.setActive(false)
         binding.recordingOverlay.setRecording(false)
         stopRecordingTicker()
         binding.recordingBadge.animate().cancel()

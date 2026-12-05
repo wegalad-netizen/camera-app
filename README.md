@@ -10,8 +10,11 @@ Features:
 - Live color grading (brightness, contrast, saturation, warmth, tint)
 - Animated recording frame and REC badge, with a morphing record/stop button
 - Animated 3s/10s timer countdown overlay
+- Real horizon level (rotation-vector sensor) and a live luma histogram
+- Three composition grids: 3x3, golden ratio, and center crosshair
+- Animated zoom HUD, spring zoom presets, and a capture pulse + saved HUD
 - RedMagic watermark on a separate saved copy; the original stays clean
-- Right-side Settings page for updates, watermark, Gemini, and hardware shutter
+- Right-side Settings page for updates, watermark, viewfinder, Gemini, and shutter
 - Photo capture, front/back camera, flash, torch, timer, burst, and grid
 - Optional volume-key shutter for photo capture and stopping video
 - Haptic, spring-based control motion and a soft viewfinder vignette
