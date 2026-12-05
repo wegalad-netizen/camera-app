@@ -1,0 +1,46 @@
+name: Release APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Generate version.json
+        run: |
+          VC=$(grep -m1 -E 'versionCode[[:space:]]+[0-9]+' app/build.gradle | grep -oE '[0-9]+')
+          VN=$(grep -m1 -E 'versionName[[:space:]]+"' app/build.gradle | sed -E 's/.*"([^"]+)".*/\1/')
+          printf '{"versionCode":%s,"versionName":"%s","apkUrl":"https://github.com/%s/releases/latest/download/app-debug.apk"}' "$VC" "$VN" "$GITHUB_REPOSITORY" > version.json
+
+      - name: Publish latest release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: latest
+          make_latest: "true"
+          files: |
+            app/build/outputs/apk/debug/app-debug.apk
+            version.json

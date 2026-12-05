@@ -98,6 +98,7 @@ class MainActivity : AppCompatActivity() {
         binding.burstButton.setOnClickListener { cycleBurst() }
         binding.zoomInButton.setOnClickListener { zoomBy(1.5f) }
         binding.zoomOutButton.setOnClickListener { zoomBy(1f / 1.5f) }
+        binding.updateButton.setOnClickListener { checkForUpdate(userInitiated = true) }
 
         // Tap to focus + pinch to zoom
         binding.previewView.setOnTouchListener { _, event ->
@@ -110,6 +111,22 @@ class MainActivity : AppCompatActivity() {
         setupExposureSlider()
 
         checkPermissionsAndStart()
+
+        // Auto-check for app updates (does not block camera startup).
+        checkForUpdate(userInitiated = false)
+    }
+
+    // ---------- App updates ----------
+
+    private fun checkForUpdate(userInitiated: Boolean) {
+        UpdateChecker.checkForUpdate(this) { info ->
+            if (info != null) {
+                toast("Update ${info.versionName} available")
+                UpdateChecker.downloadAndInstall(this, info)
+            } else if (userInitiated) {
+                toast("You're up to date")
+            }
+        }
     }
 
     // ---------- Permissions ----------
