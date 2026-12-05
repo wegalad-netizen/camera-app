@@ -118,6 +118,7 @@ class MainActivity : AppCompatActivity() {
     private var recordingStartedAt = 0L
     private var recordingTicker: Runnable? = null
     private var recordingPulse: ObjectAnimator? = null
+    private var lastZoomPreset: Float? = null
     private val digitalStabilizer = DigitalStabilizer { dx, dy -> applyDigitalShift(dx, dy) }
     private val settingsBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = closeSettingsPage()
@@ -1280,6 +1281,8 @@ class MainActivity : AppCompatActivity() {
             binding.zoom5x to 5f
         )
         val nearest = buttons.minByOrNull { abs(it.second - ratio) }?.second ?: 1f
+        if (lastZoomPreset == nearest) return
+        lastZoomPreset = nearest
         buttons.forEach { (button, value) ->
             val selected = value == nearest
             button.isSelected = selected
@@ -1290,7 +1293,7 @@ class MainActivity : AppCompatActivity() {
                 )
             )
             button.animate()
-                .alpha(if (selected) 1f else 0.72f)
+                .alpha(if (selected) 1f else 0.82f)
                 .setDuration(170)
                 .start()
         }
