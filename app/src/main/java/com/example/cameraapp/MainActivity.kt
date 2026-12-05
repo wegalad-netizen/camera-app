@@ -30,6 +30,8 @@ import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -168,18 +170,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindCamera(cameraProvider: ProcessCameraProvider) {
-        val preview = Preview.Builder().build().also {
+        val preview = Preview.Builder()
+            .setResolutionSelector(highestResolution())
+            .build().also {
             it.setSurfaceProvider(binding.previewView.surfaceProvider)
         }
 
         imageCapture = ImageCapture.Builder()
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+            .setResolutionSelector(highestResolution())
             .build()
             .apply { flashMode = this@MainActivity.flashMode }
 
         val recorder = Recorder.Builder()
             .setQualitySelector(
-                QualitySelector.from(Quality.HD, FallbackStrategy.higherQualityOrLowerThan(Quality.SD))
+                QualitySelector.from(Quality.UHD, FallbackStrategy.higherQualityOrLowerThan(Quality.FHD))
             )
             .build()
         videoCapture = VideoCapture.withOutput(recorder)
@@ -226,7 +231,7 @@ class MainActivity : AppCompatActivity() {
             Log.e(TAG, "3-use-case binding failed; falling back to photo only", e)
             try {
                 provider.unbindAll()
-                val p = Preview.Builder().build().also {
+                val p = Preview.Builder().setResolutionSelector(highestResolution()).build().also {
                     it.setSurfaceProvider(binding.previewView.surfaceProvider)
                 }
                 camera = provider.bindToLifecycle(this, fallback, p, imageCapture, imageAnalysis)
@@ -348,6 +353,11 @@ class MainActivity : AppCompatActivity() {
         binding.stabilizerButton.text = if (stabilizerOn) "Stabilizer: On" else "Stabilizer"
         applyStabilization(stabilizerOn)
     }
+
+    private fun highestResolution(): ResolutionSelector =
+        ResolutionSelector.Builder()
+            .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+            .build()
 
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     private fun applyStabilization(enabled: Boolean) {
