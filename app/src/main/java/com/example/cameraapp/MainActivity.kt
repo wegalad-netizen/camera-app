@@ -229,7 +229,7 @@ class MainActivity : AppCompatActivity() {
                 val p = Preview.Builder().build().also {
                     it.setSurfaceProvider(binding.previewView.surfaceProvider)
                 }
-                camera = provider.bindToLifecycle(this, fallback, p, imageCapture)
+                camera = provider.bindToLifecycle(this, fallback, p, imageCapture, imageAnalysis)
                 videoCapture = null
             } catch (e2: Exception) {
                 Log.e(TAG, "Camera binding failed", e2)
