@@ -2,6 +2,9 @@ package com.example.cameraapp
 
 import android.Manifest
 import android.content.ContentValues
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -76,6 +79,7 @@ class MainActivity : AppCompatActivity() {
     private var digitalOn = false
     private var geminiMode: GeminiPrefs.Mode = GeminiPrefs.Mode.OFF
     private var aeAfLocked = false
+    private var activeFilter = PhotoFilters.Filter.NONE
     private val digitalStabilizer = DigitalStabilizer { dx, dy -> applyDigitalShift(dx, dy) }
 
     private val scaleDetector by lazy {
@@ -127,6 +131,7 @@ class MainActivity : AppCompatActivity() {
         binding.previewView.setOnLongClickListener { toggleAeAfLock(); true }
 
         setupFeatureSpinner()
+        setupFilters()
         setupGemini()
         setupExposureSlider()
 
@@ -153,6 +158,93 @@ class MainActivity : AppCompatActivity() {
         binding.previewView.animate().alpha(0.85f).setDuration(70).withEndAction {
             binding.previewView.animate().alpha(1f).setDuration(110).start()
         }.start()
+    }
+
+    // ---------- Native filters (separate copy; original unchanged) ----------
+
+    private fun setupFilters() {
+        val buttons = mapOf(
+            PhotoFilters.Filter.NONE to binding.filterNone,
+            PhotoFilters.Filter.BW to binding.filterBw,
+            PhotoFilters.Filter.SEPIA to binding.filterSepia,
+            PhotoFilters.Filter.WARM to binding.filterWarm,
+            PhotoFilters.Filter.COOL to binding.filterCool,
+            PhotoFilters.Filter.VIVID to binding.filterVivid
+        )
+        buttons.forEach { (filter, button) ->
+            button.setOnClickListener { v ->
+                animatePress(v)
+                activeFilter = filter
+                updateFilterSelection()
+                toast(if (filter == PhotoFilters.Filter.NONE) "Filter off" else "${filter.label} filter: saved as copy")
+            }
+        }
+        updateFilterSelection()
+    }
+
+    private fun updateFilterSelection() {
+        val buttons = mapOf(
+            PhotoFilters.Filter.NONE to binding.filterNone,
+            PhotoFilters.Filter.BW to binding.filterBw,
+            PhotoFilters.Filter.SEPIA to binding.filterSepia,
+            PhotoFilters.Filter.WARM to binding.filterWarm,
+            PhotoFilters.Filter.COOL to binding.filterCool,
+            PhotoFilters.Filter.VIVID to binding.filterVivid
+        )
+        buttons.forEach { (filter, button) ->
+            button.setTextColor(
+                if (filter == activeFilter) ContextCompat.getColor(this, R.color.amber)
+                else Color.WHITE
+            )
+        }
+    }
+
+    private fun saveFilteredCopy(originalUri: Uri, baseName: String) {
+        val filter = activeFilter
+        if (filter == PhotoFilters.Filter.NONE) return
+        cameraExecutor.execute {
+            try {
+                val orientation = contentResolver.openInputStream(originalUri)?.use {
+                    PhotoFilters.readOrientation(it)
+                } ?: android.media.ExifInterface.ORIENTATION_NORMAL
+
+                val decoded = contentResolver.openInputStream(originalUri)?.use {
+                    BitmapFactory.decodeStream(it)
+                } ?: throw IllegalStateException("Could not decode photo")
+
+                val oriented = PhotoFilters.orient(decoded, orientation)
+                val filtered = PhotoFilters.apply(oriented, filter)
+                if (filtered !== oriented) oriented.recycle()
+
+                try {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, "IMG_${baseName}_${filter.tag}.jpg")
+                        put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/CameraApp/Filtered")
+                        }
+                    }
+
+                    val target = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IllegalStateException("MediaStore insert failed")
+                    try {
+                        val stream = contentResolver.openOutputStream(target)
+                            ?: throw IllegalStateException("Could not open output")
+                        stream.use { filtered.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+                    } catch (e: Exception) {
+                        contentResolver.delete(target, null, null)
+                        throw e
+                    }
+                } finally {
+                    filtered.recycle()
+                }
+
+                runOnUiThread { toast("${filter.label} copy saved") }
+            } catch (e: Exception) {
+                Log.e(TAG, "Filtered copy failed", e)
+                runOnUiThread { toast("Filtered copy failed") }
+            }
+        }
     }
 
     // ---------- Optional Gemini (original photo unchanged) ----------
@@ -625,7 +717,9 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getMainExecutor(this),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    toast("Photo saved")
+                    if (activeFilter == PhotoFilters.Filter.NONE) toast("Photo saved")
+                    else toast("Photo saved (original kept)")
+                    output.savedUri?.let { saveFilteredCopy(it, name) }
                     applyGemini(output.savedUri)
                 }
 

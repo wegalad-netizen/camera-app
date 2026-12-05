@@ -98,6 +98,42 @@
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="10dp" />
 
+            <!-- Native filters: applied to a separate saved copy -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:letterSpacing="0.08"
+                android:shadowColor="@color/shadow_dark"
+                android:shadowRadius="1"
+                android:text="FILTERS · SAVED AS COPY"
+                android:textColor="@color/text_primary"
+                android:textSize="10sp"
+                android:typeface="monospace" />
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="6dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <Button android:id="@+id/filterNone" style="@style/FilterChip" android:text="None" />
+                    <Button android:id="@+id/filterBw" style="@style/FilterChip" android:text="B&amp;W" />
+                    <Button android:id="@+id/filterSepia" style="@style/FilterChip" android:text="Sepia" />
+                    <Button android:id="@+id/filterWarm" style="@style/FilterChip" android:text="Warm" />
+                    <Button android:id="@+id/filterCool" style="@style/FilterChip" android:text="Cool" />
+                    <Button android:id="@+id/filterVivid" style="@style/FilterChip" android:text="Vivid" />
+
+                </LinearLayout>
+
+            </HorizontalScrollView>
+
+
             <!-- Shutter row -->
             <LinearLayout
                 android:layout_width="match_parent"
