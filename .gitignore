@@ -4,3 +4,7 @@ app/build/
 local.properties
 .idea/
 *.iml
+
+# built artifacts
+apk/
+app/build/outputs/

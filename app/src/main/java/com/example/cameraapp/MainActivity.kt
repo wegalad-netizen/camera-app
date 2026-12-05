@@ -258,7 +258,7 @@ class MainActivity : AppCompatActivity() {
         val hasFlash = camera?.cameraInfo?.hasFlashUnit() ?: false
         if (!hasFlash) { toast("No flash on this camera"); return }
         torchOn = !torchOn
-        camera?.cameraControl?.setTorch(torchOn)
+        camera?.cameraControl?.enableTorch(torchOn)
         binding.torchButton.text = if (torchOn) "Torch: On" else "Torch"
     }
 
