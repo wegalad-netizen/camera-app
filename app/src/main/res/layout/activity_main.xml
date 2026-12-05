@@ -135,7 +135,6 @@
 
                 <Button android:id="@+id/zoomOutButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/zoom_out" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
                 <Button android:id="@+id/zoomInButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="@string/zoom_in" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
-                <Button android:id="@+id/updateButton" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:background="@android:color/transparent" android:text="Updates" android:textAllCaps="false" android:textColor="@color/text_primary" android:shadowColor="@color/shadow_dark" android:shadowRadius="1" android:shadowDx="1" android:shadowDy="1" />
 
             </LinearLayout>
 
@@ -153,6 +152,8 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:visibility="gone">
+
+                <Button android:id="@+id/updateButton" android:layout_width="match_parent" android:layout_height="48dp" android:text="Check for updates" android:textAllCaps="false" />
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
