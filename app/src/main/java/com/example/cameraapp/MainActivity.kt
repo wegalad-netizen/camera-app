@@ -1,9 +1,12 @@
 package com.example.cameraapp
 
 import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -12,16 +15,20 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import android.util.Size
 import android.transition.AutoTransition
 import android.transition.TransitionManager
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.WindowManager
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.AdapterView
@@ -37,9 +44,11 @@ import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Preview
@@ -57,12 +66,16 @@ import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.example.cameraapp.databinding.ActivityMainBinding
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.ExecutorService
+import kotlin.math.abs
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
@@ -101,6 +114,10 @@ class MainActivity : AppCompatActivity() {
     private val liveFrameLock = Any()
     private var pendingLiveFrame: Bitmap? = null
     private var liveFramePostScheduled = false
+    private val recordingTimeHandler = Handler(Looper.getMainLooper())
+    private var recordingStartedAt = 0L
+    private var recordingTicker: Runnable? = null
+    private var recordingPulse: ObjectAnimator? = null
     private val digitalStabilizer = DigitalStabilizer { dx, dy -> applyDigitalShift(dx, dy) }
     private val settingsBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = closeSettingsPage()
@@ -113,6 +130,7 @@ class MainActivity : AppCompatActivity() {
                 val newRatio = (state.zoomRatio * detector.scaleFactor)
                     .coerceIn(state.minZoomRatio, state.maxZoomRatio)
                 camera?.cameraControl?.setZoomRatio(newRatio)
+                updateZoomUi(newRatio)
                 return true
             }
         })
@@ -126,15 +144,21 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureWindow()
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
+            applyWindowInsets(insets)
+            insets
+        }
+        ViewCompat.requestApplyInsets(binding.root)
 
         cameraExecutor = Executors.newSingleThreadExecutor()
         watermarkOn = WatermarkPrefs.enabled(this)
         onBackPressedDispatcher.addCallback(this, settingsBackCallback)
 
         // Wire controls
-        binding.captureButton.setOnClickListener { v -> animatePress(v); shutter(); flashCapture() }
+        binding.captureButton.setOnClickListener { shutter(); flashCapture() }
         binding.recordButton.setOnClickListener { v -> animatePress(v); toggleRecording() }
         binding.switchButton.setOnClickListener { v -> animatePress(v); switchCamera() }
         binding.flashButton.setOnClickListener { v -> animatePress(v); cycleFlash() }
@@ -172,14 +196,72 @@ class MainActivity : AppCompatActivity() {
         checkForUpdate(userInitiated = false)
     }
 
+    // ---------- Window, insets and motion ----------
+
+    private fun configureWindow() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val params = window.attributes
+            params.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = params
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+    }
+
+    private fun applyWindowInsets(insets: WindowInsetsCompat) {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val bars = insets.getInsets(
+            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        )
+        binding.topBar.setPadding(dp(12), dp(10) + bars.top, dp(12), dp(4))
+        binding.controls.setPadding(dp(16), dp(12), dp(16), dp(16) + bars.bottom)
+        binding.settingsHeader.setPadding(dp(22), dp(20) + bars.top, dp(16), dp(14))
+        binding.settingsContent.setPadding(dp(16), dp(16), dp(16), dp(28) + bars.bottom)
+        binding.filterPreviewContainer.setPadding(
+            dp(24), dp(24) + bars.top, dp(24), dp(24) + bars.bottom
+        )
+
+        val lockParams =
+            binding.lockBanner.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
+        lockParams.topMargin = dp(58) + bars.top
+        binding.lockBanner.layoutParams = lockParams
+
+        val recordParams =
+            binding.recordingBadge.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
+        recordParams.topMargin = dp(102) + bars.top
+        binding.recordingBadge.layoutParams = recordParams
+
+        val scrimParams = binding.topScrim.layoutParams
+        scrimParams.height = dp(132) + bars.top
+        binding.topScrim.layoutParams = scrimParams
+    }
+
     // ---------- UI animations ----------
 
     private fun animatePress(view: View) {
+        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         view.animate().cancel()
         view.animate()
             .scaleX(0.90f).scaleY(0.90f)
             .setDuration(80)
-            .withEndAction { view.animate().scaleX(1f).scaleY(1f).setDuration(140).start() }
+            .setInterpolator(DecelerateInterpolator(1.5f))
+            .withEndAction {
+                view.animate()
+                    .scaleX(1f).scaleY(1f)
+                    .setDuration(230)
+                    .setInterpolator(OvershootInterpolator(1.25f))
+                    .start()
+            }
             .start()
     }
 
@@ -189,31 +271,62 @@ class MainActivity : AppCompatActivity() {
         binding.topBar.translationY = -16f * density
         binding.controlsScroll.alpha = 0f
         binding.controlsScroll.translationY = 28f * density
+        binding.gridOverlay.alpha = 0f
+        binding.viewfinderVignette.alpha = 0f
+        listOf(binding.previewView, binding.liveFilterView).forEach { view ->
+            view.alpha = 0f
+            view.scaleX = 1.035f
+            view.scaleY = 1.035f
+        }
         binding.root.post {
             if (isFinishing || isDestroyed) return@post
+            listOf(binding.previewView, binding.liveFilterView).forEach { view ->
+                view.animate()
+                    .alpha(1f).scaleX(1f).scaleY(1f)
+                    .setDuration(680)
+                    .setInterpolator(DecelerateInterpolator(1.3f))
+                    .start()
+            }
+            binding.gridOverlay.animate()
+                .alpha(1f)
+                .setStartDelay(180)
+                .setDuration(420)
+                .start()
+            binding.viewfinderVignette.animate()
+                .alpha(1f)
+                .setStartDelay(120)
+                .setDuration(560)
+                .start()
             binding.topBar.animate()
                 .alpha(1f).translationY(0f)
-                .setStartDelay(70)
-                .setDuration(320)
+                .setStartDelay(80)
+                .setDuration(340)
                 .setInterpolator(DecelerateInterpolator(1.6f))
                 .start()
             binding.controlsScroll.animate()
                 .alpha(1f).translationY(0f)
                 .setStartDelay(150)
-                .setDuration(360)
-                .setInterpolator(DecelerateInterpolator(1.6f))
+                .setDuration(400)
+                .setInterpolator(DecelerateInterpolator(1.5f))
                 .start()
         }
     }
 
     private fun flashCapture() {
-        listOf(binding.previewView, binding.liveFilterView).forEach { view ->
-            view.animate().cancel()
-            view.alpha = 1f
-            view.animate().alpha(0.82f).setDuration(70).withEndAction {
-                view.animate().alpha(1f).setDuration(120).start()
-            }.start()
-        }
+        val flash = binding.captureFlash
+        flash.animate().cancel()
+        flash.alpha = 0f
+        flash.animate()
+            .alpha(0.26f)
+            .setDuration(55)
+            .withEndAction {
+                flash.animate()
+                    .alpha(0f)
+                    .setDuration(190)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            }
+            .start()
     }
 
     private fun prepareInitialLabels() {
@@ -226,6 +339,8 @@ class MainActivity : AppCompatActivity() {
         binding.burstButton.text = "Burst"
         binding.stabilizerButton.text = "Stabilizer"
         binding.digitalStabilizerButton.text = "Digital"
+        updateZoomUi(1f)
+        binding.exposureValue.text = "0.0"
     }
 
     private fun setControlActive(
@@ -233,7 +348,13 @@ class MainActivity : AppCompatActivity() {
         active: Boolean,
         inactiveColor: Int = R.color.text_primary
     ) {
-        view.setTextColor(ContextCompat.getColor(this, if (active) R.color.amber else inactiveColor))
+        val target = ContextCompat.getColor(this, if (active) R.color.amber else inactiveColor)
+        if (view.currentTextColor == target) return
+        ValueAnimator.ofArgb(view.currentTextColor, target).apply {
+            duration = 190L
+            addUpdateListener { view.setTextColor(it.animatedValue as Int) }
+            start()
+        }
     }
 
     // ---------- Right-side settings page ----------
@@ -299,14 +420,54 @@ class MainActivity : AppCompatActivity() {
             card.animate().cancel()
             card.alpha = 0f
             card.translationY = 18f * resources.displayMetrics.density
+            card.scaleX = 0.98f
+            card.scaleY = 0.98f
             card.animate()
                 .alpha(1f)
                 .translationY(0f)
+                .scaleX(1f).scaleY(1f)
                 .setStartDelay((90 + index * 60).toLong())
-                .setDuration(280)
-                .setInterpolator(DecelerateInterpolator())
+                .setDuration(300)
+                .setInterpolator(DecelerateInterpolator(1.4f))
                 .start()
         }
+        animateCameraBackdrop(open = true)
+    }
+
+    private fun animateCameraBackdrop(open: Boolean) {
+        val basePreviewScale = if (digitalOn) 1.08f else 1f
+        val previewScale = if (open) basePreviewScale * 1.035f else basePreviewScale
+        val filterScale = if (open) 1.035f else 1f
+        val duration = if (open) 360L else 300L
+
+        binding.previewView.animate().cancel()
+        binding.previewView.animate()
+            .scaleX(previewScale).scaleY(previewScale)
+            .setDuration(duration)
+            .setInterpolator(DecelerateInterpolator(1.4f))
+            .start()
+        binding.liveFilterView.animate().cancel()
+        binding.liveFilterView.animate()
+            .scaleX(filterScale).scaleY(filterScale)
+            .setDuration(duration)
+            .setInterpolator(DecelerateInterpolator(1.4f))
+            .start()
+
+        binding.gridOverlay.animate().cancel()
+        binding.gridOverlay.animate()
+            .alpha(if (open) 0.18f else 1f)
+            .setDuration(260)
+            .start()
+        binding.topBar.animate().cancel()
+        binding.topBar.animate()
+            .alpha(if (open) 0.10f else 1f)
+            .setDuration(240)
+            .start()
+        binding.controlsScroll.animate().cancel()
+        binding.controlsScroll.animate()
+            .alpha(if (open) 0.16f else 1f)
+            .setDuration(240)
+            .start()
     }
 
     private fun closeSettingsPage() {
@@ -314,6 +475,7 @@ class MainActivity : AppCompatActivity() {
         settingsOpen = false
         settingsBackCallback.isEnabled = false
         hideKeyboard()
+        animateCameraBackdrop(open = false)
 
         val width = if (binding.settingsPage.width > 0) {
             binding.settingsPage.width.toFloat()
@@ -363,6 +525,7 @@ class MainActivity : AppCompatActivity() {
             button.setOnClickListener { v ->
                 animatePress(v)
                 selectFilter(filter)
+                popChip(v)
             }
         }
         updateFilterSelection()
@@ -384,7 +547,24 @@ class MainActivity : AppCompatActivity() {
                 if (selected) ContextCompat.getColor(this, R.color.amber)
                 else ContextCompat.getColor(this, R.color.text_primary)
             )
+            button.animate().alpha(if (selected) 1f else 0.76f).setDuration(180).start()
         }
+    }
+
+    private fun popChip(view: View) {
+        view.animate().cancel()
+        view.animate()
+            .scaleX(1.07f).scaleY(1.07f)
+            .setDuration(110)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                view.animate()
+                    .scaleX(1f).scaleY(1f)
+                    .setDuration(210)
+                    .setInterpolator(OvershootInterpolator(1.6f))
+                    .start()
+            }
+            .start()
     }
 
     private fun setupColorGrading() {
@@ -485,7 +665,15 @@ class MainActivity : AppCompatActivity() {
             return
         }
         binding.liveFilterView.setImageBitmap(bitmap)
-        binding.liveFilterView.visibility = View.VISIBLE
+        if (binding.liveFilterView.visibility != View.VISIBLE) {
+            binding.liveFilterView.alpha = 0f
+            binding.liveFilterView.visibility = View.VISIBLE
+            binding.liveFilterView.animate()
+                .alpha(1f)
+                .setDuration(200)
+                .setInterpolator(DecelerateInterpolator(1.4f))
+                .start()
+        }
     }
 
     private fun queueLiveFilterFrame(bitmap: Bitmap) {
@@ -892,6 +1080,7 @@ class MainActivity : AppCompatActivity() {
                 toast("Failed to start camera")
             }
         }
+        updateZoomUi(camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f)
         updateExposureControls()
         applyStabilization(stabilizerOn)
     }
@@ -1073,6 +1262,38 @@ class MainActivity : AppCompatActivity() {
         val state = camera?.cameraInfo?.zoomState?.value ?: return
         val newRatio = (state.zoomRatio * factor).coerceIn(state.minZoomRatio, state.maxZoomRatio)
         camera?.cameraControl?.setZoomRatio(newRatio)
+        updateZoomUi(newRatio)
+    }
+
+    private fun setZoomPreset(ratio: Float) {
+        val state = camera?.cameraInfo?.zoomState?.value ?: return
+        val target = ratio.coerceIn(state.minZoomRatio, state.maxZoomRatio)
+        camera?.cameraControl?.setZoomRatio(target)
+        updateZoomUi(target)
+    }
+
+    private fun updateZoomUi(ratio: Float) {
+        if (!::binding.isInitialized) return
+        val buttons = listOf(
+            binding.zoom1x to 1f,
+            binding.zoom2x to 2f,
+            binding.zoom5x to 5f
+        )
+        val nearest = buttons.minByOrNull { abs(it.second - ratio) }?.second ?: 1f
+        buttons.forEach { (button, value) ->
+            val selected = value == nearest
+            button.isSelected = selected
+            button.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (selected) R.color.amber else R.color.text_secondary
+                )
+            )
+            button.animate()
+                .alpha(if (selected) 1f else 0.72f)
+                .setDuration(170)
+                .start()
+        }
     }
 
     private var downY = 0f
@@ -1095,6 +1316,8 @@ class MainActivity : AppCompatActivity() {
                         val delta = (dy / step).toInt()
                         val newIndex = (exposureBase + delta).coerceIn(range.lower, range.upper)
                         camera?.cameraControl?.setExposureCompensationIndex(newIndex)
+                        binding.exposureSlider.progress = newIndex - range.lower
+                        updateExposureReadout(newIndex)
                     }
                 }
             }
@@ -1147,7 +1370,9 @@ class MainActivity : AppCompatActivity() {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
                 val lower = camera?.cameraInfo?.exposureState?.exposureCompensationRange?.lower ?: 0
-                camera?.cameraControl?.setExposureCompensationIndex(progress + lower)
+                val index = progress + lower
+                camera?.cameraControl?.setExposureCompensationIndex(index)
+                updateExposureReadout(index)
             }
 
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
@@ -1159,10 +1384,37 @@ class MainActivity : AppCompatActivity() {
         val exposure = camera?.cameraInfo?.exposureState ?: return
         val supported = exposure.isExposureCompensationSupported
         binding.exposureSlider.isEnabled = supported
-        if (!supported) return
+        if (!supported) {
+            binding.exposureValue.text = "\u2014"
+            return
+        }
         val range = exposure.exposureCompensationRange
         binding.exposureSlider.max = (range.upper - range.lower).coerceAtLeast(0)
         binding.exposureSlider.progress = exposure.exposureCompensationIndex - range.lower
+        updateExposureReadout(exposure.exposureCompensationIndex)
+    }
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun exposureStepEv(): Float {
+        return try {
+            val info = camera?.cameraInfo ?: return 1f / 3f
+            val step = Camera2CameraInfo.from(info)
+                .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
+            step?.floatValue()?.takeIf { it > 0f } ?: (1f / 3f)
+        } catch (e: Exception) {
+            Log.w(TAG, "Exposure step unavailable", e)
+            1f / 3f
+        }
+    }
+
+    private fun updateExposureReadout(index: Int) {
+        if (!::binding.isInitialized) return
+        val ev = index * exposureStepEv()
+        binding.exposureValue.text = if (abs(ev) < 0.05f) {
+            "0.0"
+        } else {
+            String.format(Locale.US, "%+.1f", ev)
+        }
     }
 
     // ---------- Shutter / photo / burst + timer ----------
@@ -1267,6 +1519,8 @@ class MainActivity : AppCompatActivity() {
                     binding.recordButton.setCompoundDrawablesWithIntrinsicBounds(
                         R.drawable.ic_stop_square, 0, 0, 0
                     )
+                    animatePress(binding.recordButton)
+                    beginRecordingIndicator()
                 }
                 is VideoRecordEvent.Finalize -> {
                     if (event.error != VideoRecordEvent.Finalize.ERROR_NONE) {
@@ -1277,6 +1531,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     recording = false
                     activeRecording = null
+                    endRecordingIndicator()
                     binding.recordButton.text = getString(R.string.record_video)
                     binding.recordButton.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
                     binding.recordButton.setCompoundDrawablesWithIntrinsicBounds(
@@ -1295,6 +1550,88 @@ class MainActivity : AppCompatActivity() {
         activeRecording?.stop()
     }
 
+    private fun beginRecordingIndicator() {
+        recordingStartedAt = SystemClock.elapsedRealtime()
+        binding.recordingTime.text = formatRecordingTime(0L)
+        val badge = binding.recordingBadge
+        badge.animate().cancel()
+        badge.visibility = View.VISIBLE
+        badge.alpha = 0f
+        badge.translationY = -6f * resources.displayMetrics.density
+        badge.scaleX = 0.92f
+        badge.scaleY = 0.92f
+        badge.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .scaleX(1f).scaleY(1f)
+            .setDuration(260)
+            .setInterpolator(OvershootInterpolator(1.2f))
+            .start()
+        startRecordingTicker()
+    }
+
+    private fun startRecordingTicker() {
+        stopRecordingTicker()
+        recordingTicker = object : Runnable {
+            override fun run() {
+                if (!recording) return
+                updateRecordingClock()
+                recordingTimeHandler.postDelayed(this, 500)
+            }
+        }
+        recordingTimeHandler.post(recordingTicker!!)
+        recordingPulse = ObjectAnimator.ofFloat(binding.recordingDot, View.ALPHA, 1f, 0.25f).apply {
+            duration = 680L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            start()
+        }
+    }
+
+    private fun stopRecordingTicker() {
+        recordingTicker?.let { recordingTimeHandler.removeCallbacks(it) }
+        recordingTicker = null
+        recordingPulse?.cancel()
+        recordingPulse = null
+        binding.recordingDot.alpha = 1f
+    }
+
+    private fun updateRecordingClock() {
+        val elapsed = (SystemClock.elapsedRealtime() - recordingStartedAt).coerceAtLeast(0L)
+        binding.recordingTime.text = formatRecordingTime(elapsed)
+    }
+
+    private fun formatRecordingTime(elapsedMs: Long): String {
+        val totalSeconds = elapsedMs / 1000L
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return if (hours > 0L) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%02d:%02d", minutes, seconds)
+        }
+    }
+
+    private fun endRecordingIndicator() {
+        stopRecordingTicker()
+        val badge = binding.recordingBadge
+        if (badge.visibility != View.VISIBLE) return
+        badge.animate().cancel()
+        badge.animate()
+            .alpha(0f)
+            .scaleX(0.94f).scaleY(0.94f)
+            .setDuration(180)
+            .withEndAction {
+                badge.visibility = View.GONE
+                badge.alpha = 1f
+                badge.scaleX = 1f
+                badge.scaleY = 1f
+                badge.translationY = 0f
+            }
+            .start()
+    }
+
     // ---------- Misc ----------
 
     private fun toast(message: String) {
@@ -1304,6 +1641,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         paused = true
+        if (recording) stopRecordingTicker()
         clearPendingLiveFrame()
         hideLiveFilterView()
     }
@@ -1311,6 +1649,10 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         paused = false
+        if (recording) {
+            binding.recordingBadge.visibility = View.VISIBLE
+            startRecordingTicker()
+        }
         if (isLookActive() && !recording) {
             binding.liveFilterView.visibility = View.VISIBLE
         }
@@ -1319,6 +1661,8 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         activeRecording?.stop()
+        stopRecordingTicker()
+        binding.recordingBadge.animate().cancel()
         previewHideHandler.removeCallbacksAndMessages(null)
         previewBitmap?.let { if (!it.isRecycled) it.recycle() }
         previewBitmap = null

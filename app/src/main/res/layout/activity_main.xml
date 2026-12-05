@@ -28,7 +28,23 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
+    <!-- Soft optical vignette; keeps focus on the subject without hiding detail. -->
     <View
+        android:id="@+id/viewfinderVignette"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:alpha="1"
+        android:background="@drawable/bg_viewfinder_vignette"
+        android:clickable="false"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <View
+        android:id="@+id/topScrim"
         android:layout_width="0dp"
         android:layout_height="132dp"
         android:background="@drawable/bg_top_scrim"
@@ -45,6 +61,21 @@
         app:layout_constraintEnd_toEndOf="@+id/previewView"
         app:layout_constraintStart_toStartOf="@+id/previewView"
         app:layout_constraintTop_toTopOf="@+id/previewView" />
+
+    <!-- Clean shutter flash layer; UI stays stable beneath it. -->
+    <View
+        android:id="@+id/captureFlash"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:alpha="0"
+        android:background="#FFFFFF"
+        android:clickable="false"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
 
     <ImageView
         android:id="@+id/focusReticle"
@@ -76,6 +107,40 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
+
+    <LinearLayout
+        android:id="@+id/recordingBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="36dp"
+        android:layout_marginTop="102dp"
+        android:background="@drawable/bg_recording_badge"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <View
+            android:id="@+id/recordingDot"
+            android:layout_width="8dp"
+            android:layout_height="8dp"
+            android:background="@drawable/bg_recording_dot" />
+
+        <TextView
+            android:id="@+id/recordingTime"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:letterSpacing="0.08"
+            android:text="00:00"
+            android:textColor="@color/text_primary"
+            android:textSize="12sp"
+            android:typeface="monospace" />
+
+    </LinearLayout>
 
     <!-- Top bar: settings sits on the far right and opens a right-side page. -->
     <LinearLayout
@@ -137,11 +202,21 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_controls_panel"
+            android:elevation="18dp"
+            android:outlineProvider="background"
             android:orientation="vertical"
             android:paddingLeft="16dp"
             android:paddingTop="12dp"
             android:paddingRight="16dp"
             android:paddingBottom="16dp">
+
+            <View
+                android:layout_width="36dp"
+                android:layout_height="4dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginBottom="10dp"
+                android:background="@drawable/bg_sheet_handle"
+                android:importantForAccessibility="no" />
 
             <!-- Camera feature mode -->
             <androidx.appcompat.widget.AppCompatSpinner
@@ -393,15 +468,11 @@
                     android:drawableStart="@drawable/ic_record_dot"
                     android:text="@string/record_video" />
 
-                <Button
+                <com.example.cameraapp.ShutterButton
                     android:id="@+id/captureButton"
-                    android:layout_width="86dp"
-                    android:layout_height="86dp"
-                    android:background="@drawable/shutter"
-                    android:contentDescription="@string/take_photo"
-                    android:elevation="6dp"
-                    android:stateListAnimator="@null"
-                    android:text="" />
+                    android:layout_width="92dp"
+                    android:layout_height="92dp"
+                    android:contentDescription="@string/take_photo" />
 
                 <Button
                     android:id="@+id/switchButton"
@@ -466,7 +537,33 @@
 
                 <View
                     android:layout_width="1dp"
-                    android:layout_height="18dp"
+                    android:layout_height="16dp"
+                    android:background="@color/surface_stroke" />
+
+                <Button
+                    android:id="@+id/zoom1x"
+                    style="@style/SecondaryControl"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="1×" />
+
+                <Button
+                    android:id="@+id/zoom2x"
+                    style="@style/SecondaryControl"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="2×" />
+
+                <Button
+                    android:id="@+id/zoom5x"
+                    style="@style/SecondaryControl"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="5×" />
+
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="16dp"
                     android:background="@color/surface_stroke" />
 
                 <Button
@@ -478,14 +575,37 @@
 
             </LinearLayout>
 
-            <SeekBar
-                android:id="@+id/exposureSlider"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:max="100"
-                android:progressTint="@color/amber"
-                android:thumbTint="@color/amber" />
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="28dp"
+                    android:layout_height="wrap_content"
+                    android:letterSpacing="0.12"
+                    android:text="EV"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="10sp"
+                    android:typeface="monospace" />
+
+                <SeekBar
+                    android:id="@+id/exposureSlider"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:max="100"
+                    android:progressTint="@color/amber"
+                    android:thumbTint="@color/amber" />
+
+                <TextView
+                    android:id="@+id/exposureValue"
+                    style="@style/ColorValue"
+                    android:text="0.0" />
+
+            </LinearLayout>
 
         </LinearLayout>
 
@@ -522,6 +642,7 @@
         app:layout_constraintTop_toTopOf="parent">
 
         <LinearLayout
+            android:id="@+id/settingsHeader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
