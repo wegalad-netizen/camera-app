@@ -84,6 +84,42 @@
             android:layout_gravity="center"
             android:layout_marginBottom="8dp" />
 
+        <!-- Optional Gemini (default Off; original always unchanged) -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Gemini (optional)"
+            android:textColor="#FFFFFF" />
+
+        <androidx.appcompat.widget.AppCompatSpinner
+            android:id="@+id/geminiModeSpinner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" />
+
+        <EditText
+            android:id="@+id/geminiKeyInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Gemini API key (secure local; not committed)"
+            android:inputType="textPassword"
+            android:singleLine="true" />
+
+        <EditText
+            android:id="@+id/geminiModelInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Gemini model (e.g. your image-capable model)"
+            android:singleLine="true" />
+
+        <Button
+            android:id="@+id/geminiSaveButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Save Gemini"
+            android:textAllCaps="false" />
+
         <!-- Secondary controls row -->
         <LinearLayout
             android:layout_width="match_parent"

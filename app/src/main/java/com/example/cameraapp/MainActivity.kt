@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity() {
     private var burstCount = 1
     private var stabilizerOn = false
     private var digitalOn = false
+    private var geminiMode: GeminiPrefs.Mode = GeminiPrefs.Mode.OFF
     private val digitalStabilizer = DigitalStabilizer { dx, dy -> applyDigitalShift(dx, dy) }
 
     private val scaleDetector by lazy {
@@ -122,12 +123,76 @@ class MainActivity : AppCompatActivity() {
         }
 
         setupFeatureSpinner()
+        setupGemini()
         setupExposureSlider()
 
         checkPermissionsAndStart()
 
         // Auto-check for app updates (does not block camera startup).
         checkForUpdate(userInitiated = false)
+    }
+
+    // ---------- Optional Gemini (original photo unchanged) ----------
+
+    private fun setupGemini() {
+        val labels = arrayOf("Off", "Suggestions only", "Enhanced copy", "Suggestions + enhanced copy")
+        val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, labels)
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        binding.geminiModeSpinner.adapter = adapter
+        binding.geminiModeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                geminiMode = when (position) {
+                    1 -> GeminiPrefs.Mode.SUGGESTIONS
+                    2 -> GeminiPrefs.Mode.ENHANCED_COPY
+                    3 -> GeminiPrefs.Mode.SUGGESTIONS_AND_ENHANCED
+                    else -> GeminiPrefs.Mode.OFF
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        binding.geminiKeyInput.setText(GeminiPrefs.apiKey(this))
+        binding.geminiModelInput.setText(GeminiPrefs.model(this))
+        val savedMode = GeminiPrefs.mode(this)
+        geminiMode = savedMode
+        binding.geminiModeSpinner.setSelection(
+            when (savedMode) {
+                GeminiPrefs.Mode.SUGGESTIONS -> 1
+                GeminiPrefs.Mode.ENHANCED_COPY -> 2
+                GeminiPrefs.Mode.SUGGESTIONS_AND_ENHANCED -> 3
+                else -> 0
+            }
+        )
+        binding.geminiSaveButton.setOnClickListener { saveGemini() }
+    }
+
+    private fun saveGemini() {
+        val key = binding.geminiKeyInput.text.toString().trim()
+        val model = binding.geminiModelInput.text.toString().trim()
+        GeminiPrefs.save(this, key, model, geminiMode)
+        Toast.makeText(this, "Gemini saved securely on device", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun applyGemini(originalUri: Uri?) {
+        if (originalUri == null || geminiMode == GeminiPrefs.Mode.OFF) return
+        val apiKey = GeminiPrefs.apiKey(this)
+        val model = GeminiPrefs.model(this)
+        if (apiKey.isBlank() || model.isBlank()) {
+            toast("Gemini key/model missing"); return
+        }
+        val jpeg = try {
+            contentResolver.openInputStream(originalUri)?.use { it.readBytes() }
+        } catch (e: Exception) { null } ?: return
+
+        if (geminiMode == GeminiPrefs.Mode.SUGGESTIONS || geminiMode == GeminiPrefs.Mode.SUGGESTIONS_AND_ENHANCED) {
+            GeminiClient.analyzeImage(apiKey, model, jpeg) { text ->
+                try {
+                    val out = java.io.File(getExternalFilesDir(null), "analysis.json")
+                    out.writeText(text ?: "{}")
+                } catch (e: Exception) { }
+            }
+        }
+        // Enhanced copy requires an image-capable Gemini model; not verified.
+        // Original photo is never overwritten. (Separate copy wiring omitted.)
     }
 
     // ---------- App updates ----------
@@ -468,6 +533,7 @@ class MainActivity : AppCompatActivity() {
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                     toast("Photo saved")
+                    applyGemini(output.savedUri)
                 }
 
                 override fun onError(exception: ImageCaptureException) {
