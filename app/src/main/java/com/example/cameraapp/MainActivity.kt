@@ -5,16 +5,36 @@ import android.content.ContentValues
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.SeekBar
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.extensions.ExtensionMode
+import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.core.content.ContextCompat
 import com.example.cameraapp.databinding.ActivityMainBinding
 import java.text.SimpleDateFormat
@@ -28,15 +48,36 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cameraExecutor: ExecutorService
 
     private var imageCapture: ImageCapture? = null
+    private var videoCapture: VideoCapture<Recorder>? = null
+    private var camera: Camera? = null
     private var cameraSelector: CameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
+
+    // CameraX Extension mode: NONE / NIGHT / HDR / BOKEH (portrait)
+    private var extensionMode: Int = ExtensionMode.NONE
+
+    private var activeRecording: Recording? = null
+    private var recording = false
+    private var torchOn = false
+    private var flashMode: Int = ImageCapture.FLASH_MODE_OFF
+    private var timerSeconds = 0
+    private var burstCount = 1
+
+    private val scaleDetector by lazy {
+        ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val state = camera?.cameraInfo?.zoomState?.value ?: return false
+                val newRatio = (state.zoomRatio * detector.scaleFactor)
+                    .coerceIn(state.minZoomRatio, state.maxZoomRatio)
+                camera?.cameraControl?.setZoomRatio(newRatio)
+                return true
+            }
+        })
+    }
 
     private val requestPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-            if (results[Manifest.permission.CAMERA] == true) {
-                startCamera()
-            } else {
-                toast("Camera permission is required")
-            }
+            if (results[Manifest.permission.CAMERA] == true) startCamera()
+            else toast("Camera permission is required")
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,53 +85,125 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        binding.captureButton.setOnClickListener { takePhoto() }
-        binding.switchButton.setOnClickListener { switchCamera() }
-
         cameraExecutor = Executors.newSingleThreadExecutor()
+
+        // Wire controls
+        binding.captureButton.setOnClickListener { shutter() }
+        binding.recordButton.setOnClickListener { toggleRecording() }
+        binding.switchButton.setOnClickListener { switchCamera() }
+        binding.flashButton.setOnClickListener { cycleFlash() }
+        binding.torchButton.setOnClickListener { toggleTorch() }
+        binding.timerButton.setOnClickListener { cycleTimer() }
+        binding.gridButton.setOnClickListener { toggleGrid() }
+        binding.burstButton.setOnClickListener { cycleBurst() }
+        binding.zoomInButton.setOnClickListener { zoomBy(1.5f) }
+        binding.zoomOutButton.setOnClickListener { zoomBy(1f / 1.5f) }
+
+        // Tap to focus + pinch to zoom
+        binding.previewView.setOnTouchListener { _, event ->
+            scaleDetector.onTouchEvent(event)
+            if (event.action == MotionEvent.ACTION_UP) focusAt(event.x, event.y)
+            true
+        }
+
+        setupFeatureSpinner()
+        setupExposureSlider()
 
         checkPermissionsAndStart()
     }
 
+    // ---------- Permissions ----------
+
     private fun requiredPermissions(): Array<String> {
-        val perms = mutableListOf(Manifest.permission.CAMERA)
+        val perms = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
             perms.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
         return perms.toTypedArray()
     }
 
-    private fun allPermissionsGranted(): Boolean =
-        requiredPermissions().all {
-            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
-        }
-
     private fun checkPermissionsAndStart() {
-        if (allPermissionsGranted()) startCamera()
-        else requestPermissions.launch(requiredPermissions())
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) startCamera() else requestPermissions.launch(requiredPermissions())
     }
+
+    // ---------- Camera setup ----------
 
     private fun startCamera() {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
         cameraProviderFuture.addListener({
             val cameraProvider = cameraProviderFuture.get()
+            bindCamera(cameraProvider)
+        }, ContextCompat.getMainExecutor(this))
+    }
 
-            val preview = Preview.Builder().build().also {
-                it.setSurfaceProvider(binding.previewView.surfaceProvider)
-            }
+    private fun bindCamera(cameraProvider: ProcessCameraProvider) {
+        val preview = Preview.Builder().build().also {
+            it.setSurfaceProvider(binding.previewView.surfaceProvider)
+        }
 
-            imageCapture = ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                .build()
+        imageCapture = ImageCapture.Builder()
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .build()
+            .apply { flashMode = this@MainActivity.flashMode }
 
-            try {
-                cameraProvider.unbindAll()
-                cameraProvider.bindToLifecycle(this, cameraSelector, preview, imageCapture)
+        val recorder = Recorder.Builder()
+            .setQualitySelector(
+                QualitySelector.from(Quality.HD, FallbackStrategy.higherQualityOrLowerThan(Quality.SD))
+            )
+            .build()
+        videoCapture = VideoCapture.withOutput(recorder)
+
+        val baseSelector = cameraSelector
+        val extensionsManagerFuture = ExtensionsManager.getInstanceAsync(this, cameraProvider)
+        extensionsManagerFuture.addListener({
+            val extensionsManager = try {
+                extensionsManagerFuture.get()
             } catch (e: Exception) {
-                Log.e(TAG, "Use case binding failed", e)
+                null
+            }
+            val selector = resolveSelector(extensionsManager, baseSelector)
+            bindToLifecycle(cameraProvider, selector, preview, baseSelector)
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun resolveSelector(
+        extensionsManager: ExtensionsManager?,
+        base: CameraSelector
+    ): CameraSelector {
+        if (extensionsManager == null || extensionMode == ExtensionMode.NONE) return base
+        return if (extensionsManager.isExtensionAvailable(base, extensionMode)) {
+            extensionsManager.getExtensionEnabledCameraSelector(base, extensionMode)
+        } else {
+            base
+        }
+    }
+
+    private fun bindToLifecycle(
+        provider: ProcessCameraProvider,
+        selector: CameraSelector,
+        preview: Preview,
+        fallback: CameraSelector
+    ) {
+        try {
+            provider.unbindAll()
+            camera = provider.bindToLifecycle(this, selector, preview, imageCapture, videoCapture)
+        } catch (e: Exception) {
+            Log.e(TAG, "3-use-case binding failed; falling back to photo only", e)
+            try {
+                provider.unbindAll()
+                val p = Preview.Builder().build().also {
+                    it.setSurfaceProvider(binding.previewView.surfaceProvider)
+                }
+                camera = provider.bindToLifecycle(this, fallback, p, imageCapture)
+                videoCapture = null
+            } catch (e2: Exception) {
+                Log.e(TAG, "Camera binding failed", e2)
                 toast("Failed to start camera")
             }
-        }, ContextCompat.getMainExecutor(this))
+        }
+        updateExposureControls()
     }
 
     private fun switchCamera() {
@@ -100,10 +213,142 @@ class MainActivity : AppCompatActivity() {
         startCamera()
     }
 
-    private fun takePhoto() {
-        val imageCapture = imageCapture ?: return
+    // ---------- Feature mode spinner ----------
 
-        val name = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+    private fun setupFeatureSpinner() {
+        val labels = arrayOf("Normal", "Night", "HDR", "Portrait")
+        val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, labels)
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        binding.featureSpinner.adapter = adapter
+        binding.featureSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val newMode = when (position) {
+                    1 -> ExtensionMode.NIGHT
+                    2 -> ExtensionMode.HDR
+                    3 -> ExtensionMode.BOKEH
+                    else -> ExtensionMode.NONE
+                }
+                if (newMode != extensionMode) {
+                    extensionMode = newMode
+                    startCamera()
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+    }
+
+    // ---------- Flash / torch / timer / burst / grid ----------
+
+    private fun cycleFlash() {
+        flashMode = when (flashMode) {
+            ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_AUTO
+            ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
+            else -> ImageCapture.FLASH_MODE_OFF
+        }
+        imageCapture?.flashMode = flashMode
+        binding.flashButton.text = when (flashMode) {
+            ImageCapture.FLASH_MODE_AUTO -> "Flash: Auto"
+            ImageCapture.FLASH_MODE_ON -> "Flash: On"
+            else -> "Flash: Off"
+        }
+    }
+
+    private fun toggleTorch() {
+        val hasFlash = camera?.cameraInfo?.hasFlashUnit() ?: false
+        if (!hasFlash) { toast("No flash on this camera"); return }
+        torchOn = !torchOn
+        camera?.cameraControl?.setTorch(torchOn)
+        binding.torchButton.text = if (torchOn) "Torch: On" else "Torch"
+    }
+
+    private fun cycleTimer() {
+        timerSeconds = when (timerSeconds) {
+            0 -> 3
+            3 -> 10
+            else -> 0
+        }
+        binding.timerButton.text = if (timerSeconds == 0) "Timer" else "Timer: ${timerSeconds}s"
+    }
+
+    private fun toggleGrid() {
+        binding.gridOverlay.showGrid = !binding.gridOverlay.showGrid
+    }
+
+    private fun cycleBurst() {
+        burstCount = when (burstCount) {
+            1 -> 3
+            3 -> 5
+            else -> 1
+        }
+        binding.burstButton.text = if (burstCount == 1) "Burst" else "Burst: x$burstCount"
+    }
+
+    // ---------- Zoom / focus / exposure ----------
+
+    private fun zoomBy(factor: Float) {
+        val state = camera?.cameraInfo?.zoomState?.value ?: return
+        val newRatio = (state.zoomRatio * factor).coerceIn(state.minZoomRatio, state.maxZoomRatio)
+        camera?.cameraControl?.setZoomRatio(newRatio)
+    }
+
+    private fun focusAt(x: Float, y: Float) {
+        val point = binding.previewView.meteringPointFactory.createPoint(x, y)
+        val action = FocusMeteringAction.Builder(
+            point,
+            FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+        ).build()
+        camera?.cameraControl?.startFocusAndMetering(action)
+    }
+
+    private fun setupExposureSlider() {
+        binding.exposureSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val lower = camera?.cameraInfo?.exposureState?.exposureCompensationRange?.lower ?: 0
+                camera?.cameraControl?.setExposureCompensationIndex(progress + lower)
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+    }
+
+    private fun updateExposureControls() {
+        val exposure = camera?.cameraInfo?.exposureState ?: return
+        val supported = exposure.isExposureCompensationSupported
+        binding.exposureSlider.isEnabled = supported
+        if (!supported) return
+        val range = exposure.exposureCompensationRange
+        binding.exposureSlider.max = (range.upper - range.lower).coerceAtLeast(0)
+        binding.exposureSlider.progress = exposure.exposureCompensationIndex - range.lower
+    }
+
+    // ---------- Shutter / photo / burst + timer ----------
+
+    private fun shutter() {
+        if (timerSeconds <= 0) { takePhoto(); return }
+        val handler = Handler(Looper.getMainLooper())
+        var count = timerSeconds
+        toast("$count...")
+        val runnable = object : Runnable {
+            override fun run() {
+                count--
+                if (count <= 0) takePhoto()
+                else { toast("$count..."); handler.postDelayed(this, 1000) }
+            }
+        }
+        handler.postDelayed(runnable, 1000)
+    }
+
+    private fun takePhoto() {
+        val n = burstCount.coerceAtLeast(1)
+        repeat(n) { takeSinglePhoto() }
+    }
+
+    private fun takeSinglePhoto() {
+        val imageCapture = imageCapture ?: return
+        val name = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
             .format(System.currentTimeMillis())
 
         val contentValues = ContentValues().apply {
@@ -125,7 +370,7 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getMainExecutor(this),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    toast("Photo saved to Pictures/CameraApp")
+                    toast("Photo saved")
                 }
 
                 override fun onError(exception: ImageCaptureException) {
@@ -136,12 +381,70 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    // ---------- Video recording ----------
+
+    private fun toggleRecording() {
+        if (recording) stopRecording() else startRecording()
+    }
+
+    private fun startRecording() {
+        val videoCapture = videoCapture ?: run { toast("Video not available"); return }
+        val name = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(System.currentTimeMillis())
+
+        val contentValues = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "VID_$name.mp4")
+            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CameraApp")
+            }
+        }
+
+        val outputOptions = MediaStoreOutputOptions.Builder(
+            contentResolver,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        ).setContentValues(contentValues).build()
+
+        val audioGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+        val pending = videoCapture.output.prepareRecording(this, outputOptions)
+        if (audioGranted) pending.withAudioEnabled()
+
+        activeRecording = pending.start(ContextCompat.getMainExecutor(this)) { event ->
+            when (event) {
+                is VideoRecordEvent.Start -> {
+                    recording = true
+                    binding.recordButton.text = getString(R.string.stop_recording)
+                }
+                is VideoRecordEvent.Finalize -> {
+                    if (event.error != VideoRecordEvent.Finalize.ERROR_NONE) {
+                        Log.e(TAG, "Video capture failed: ${event.error}")
+                        toast("Video capture failed")
+                    } else {
+                        toast("Video saved")
+                    }
+                    recording = false
+                    activeRecording = null
+                    binding.recordButton.text = getString(R.string.record_video)
+                }
+                else -> {}
+            }
+        }
+    }
+
+    private fun stopRecording() {
+        activeRecording?.stop()
+    }
+
+    // ---------- Misc ----------
+
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        activeRecording?.stop()
         cameraExecutor.shutdown()
     }
 

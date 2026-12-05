@@ -14,33 +14,73 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
+    <com.example.cameraapp.GridOverlay
+        android:id="@+id/gridOverlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintBottom_toTopOf="@+id/controls"
+        app:layout_constraintEnd_toEndOf="@+id/previewView"
+        app:layout_constraintStart_toStartOf="@+id/previewView"
+        app:layout_constraintTop_toTopOf="@+id/previewView" />
+
     <LinearLayout
         android:id="@+id/controls"
-        android:layout_width="0dp"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@android:color/black"
-        android:gravity="center"
-        android:orientation="horizontal"
-        android:padding="16dp"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent">
+        android:orientation="vertical"
+        android:padding="12dp"
+        app:layout_constraintBottom_toBottomOf="parent">
 
-        <Button
-            android:id="@+id/switchButton"
-            android:layout_width="0dp"
+        <androidx.appcompat.widget.AppCompatSpinner
+            android:id="@+id/featureSpinner"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
-            android:layout_weight="1"
-            android:text="@string/switch_camera" />
+            android:layout_marginBottom="8dp" />
 
-        <Button
-            android:id="@+id/captureButton"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:text="@string/take_photo" />
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <Button android:id="@+id/switchButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/switch_camera" />
+            <Button android:id="@+id/captureButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/take_photo" />
+            <Button android:id="@+id/recordButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/record_video" />
+
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <Button android:id="@+id/flashButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/flash" />
+            <Button android:id="@+id/torchButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/torch" />
+            <Button android:id="@+id/timerButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/timer" />
+            <Button android:id="@+id/gridButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/grid" />
+            <Button android:id="@+id/burstButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/burst" />
+
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <Button android:id="@+id/zoomOutButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/zoom_out" />
+            <Button android:id="@+id/zoomInButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/zoom_in" />
+
+        </LinearLayout>
+
+        <SeekBar
+            android:id="@+id/exposureSlider"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:max="100" />
 
     </LinearLayout>
 

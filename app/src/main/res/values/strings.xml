@@ -2,5 +2,15 @@
 <resources>
     <string name="app_name">Camera</string>
     <string name="take_photo">Take photo</string>
-    <string name="switch_camera">Switch camera</string>
+    <string name="switch_camera">Switch</string>
+    <string name="record_video">Record</string>
+    <string name="stop_recording">Stop</string>
+    <string name="flash">Flash</string>
+    <string name="torch">Torch</string>
+    <string name="timer">Timer</string>
+    <string name="grid">Grid</string>
+    <string name="burst">Burst</string>
+    <string name="zoom_in">+</string>
+    <string name="zoom_out">-</string>
+    <string name="exposure">Exposure</string>
 </resources>
