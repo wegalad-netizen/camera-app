@@ -16,6 +16,7 @@ import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.SeekBar
+import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -74,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     private var stabilizerOn = false
     private var digitalOn = false
     private var geminiMode: GeminiPrefs.Mode = GeminiPrefs.Mode.OFF
+    private var aeAfLocked = false
     private val digitalStabilizer = DigitalStabilizer { dx, dy -> applyDigitalShift(dx, dy) }
 
     private val scaleDetector by lazy {
@@ -116,12 +118,13 @@ class MainActivity : AppCompatActivity() {
         binding.zoomOutButton.setOnClickListener { zoomBy(1f / 1.5f) }
         binding.updateButton.setOnClickListener { checkForUpdate(userInitiated = true) }
 
-        // Tap to focus + pinch to zoom
+        // Gesture shortcuts: tap focus + EV drag, long-press AE/AF lock, pinch zoom.
         binding.previewView.setOnTouchListener { _, event ->
             scaleDetector.onTouchEvent(event)
-            if (event.action == MotionEvent.ACTION_UP) focusAt(event.x, event.y)
+            handlePreviewGesture(event)
             true
         }
+        binding.previewView.setOnLongClickListener { toggleAeAfLock(); true }
 
         setupFeatureSpinner()
         setupGemini()
@@ -468,6 +471,29 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun toggleAeAfLock() {
+        aeAfLocked = !aeAfLocked
+        binding.lockBanner.visibility = if (aeAfLocked) android.view.View.VISIBLE else android.view.View.GONE
+        // Amber for active manual overrides/locked params
+        binding.lockBanner.setTextColor(if (aeAfLocked) android.graphics.Color.parseColor("#F5A623") else android.graphics.Color.WHITE)
+        applyAeAfLock(aeAfLocked)
+    }
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun applyAeAfLock(locked: Boolean) {
+        val cam = camera ?: return
+        val options = CaptureRequestOptions.Builder()
+            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, locked)
+            .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, locked)
+            .setCaptureRequestOption(
+                CaptureRequest.CONTROL_AF_TRIGGER,
+                if (locked) CameraMetadata.CONTROL_AF_TRIGGER_LOCKED else CameraMetadata.CONTROL_AF_TRIGGER_IDLE
+            )
+            .build()
+        try { Camera2CameraControl.from(cam.cameraControl).addCaptureRequestOptions(options) }
+        catch (e: Exception) { Log.e(TAG, "AE/AF lock not supported", e) }
+    }
+
     // ---------- Zoom / focus / exposure ----------
 
     private fun zoomBy(factor: Float) {
@@ -476,13 +502,53 @@ class MainActivity : AppCompatActivity() {
         camera?.cameraControl?.setZoomRatio(newRatio)
     }
 
+    private var downY = 0f
+    private var exposureBase = 0
+
+    private fun handlePreviewGesture(event: MotionEvent) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downY = event.y
+                exposureBase = camera?.cameraInfo?.exposureState?.exposureCompensationIndex ?: 0
+                focusAt(event.x, event.y)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (event.pointerCount == 1) {
+                    val dy = downY - event.y
+                    val step = 30f
+                    val exposure = camera?.cameraInfo?.exposureState
+                    val range = exposure?.exposureCompensationRange
+                    if (exposure?.isExposureCompensationSupported == true && range != null) {
+                        val delta = (dy / step).toInt()
+                        val newIndex = (exposureBase + delta).coerceIn(range.lower, range.upper)
+                        camera?.cameraControl?.setExposureCompensationIndex(newIndex)
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP -> { /* no-op */ }
+        }
+    }
+
     private fun focusAt(x: Float, y: Float) {
         val point = binding.previewView.meteringPointFactory.createPoint(x, y)
-        val action = FocusMeteringAction.Builder(
+        val builder = FocusMeteringAction.Builder(
             point,
             FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
-        ).build()
-        camera?.cameraControl?.startFocusAndMetering(action)
+        )
+        if (aeAfLocked) builder.setAutoCancelDuration(0, java.util.concurrent.TimeUnit.MILLISECONDS)
+        camera?.cameraControl?.startFocusAndMetering(builder.build())
+        showReticle(x, y)
+    }
+
+    private fun showReticle(x: Float, y: Float) {
+        val r = binding.focusReticle
+        r.visibility = android.view.View.VISIBLE
+        r.x = x - r.width / 2f
+        r.y = y - r.height / 2f
+        r.animate().alpha(0f).setDuration(600).withEndAction {
+            r.visibility = android.view.View.GONE
+            r.alpha = 1f
+        }.start()
     }
 
     private fun setupExposureSlider() {
