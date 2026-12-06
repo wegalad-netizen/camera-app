@@ -9,7 +9,7 @@
     <color name="shadow_dark">#80000000</color>
     <color name="text_secondary">#B3FFFFFF</color>
     <color name="text_tertiary">#80FFFFFF</color>
-    <color name="redmagic_red">#E60012</color>
+    <color name="sentinel_red">#E60012</color>
     <color name="surface_glass">#14FFFFFF</color>
     <color name="surface_stroke">#24FFFFFF</color>
 </resources>

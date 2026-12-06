@@ -26,7 +26,7 @@ object PhotoFilters {
         INFERNO("Inferno", "inferno"),
         FROST("Frost", "frost"),
         NOIR("Noir", "noir"),
-        REDMAGIC("REDMAGIC", "signature");
+        SENTINEL("Sentinel", "sentinel");
 
         fun matrix(): ColorMatrix? = when (this) {
             NONE -> null
@@ -156,8 +156,8 @@ object PhotoFilters {
                 )
             }
 
-            // REDMAGIC profile: crisp contrast, saturated colour and a red bias.
-            REDMAGIC -> ColorMatrix().apply {
+            // Camera Sentinel profile: crisp contrast, saturated colour and a red bias.
+            SENTINEL -> ColorMatrix().apply {
                 setSaturation(1.35f)
                 postConcat(
                     ColorMatrix(

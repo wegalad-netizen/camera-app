@@ -5,7 +5,7 @@ import android.content.Context
 /** Small UI preferences that are not sensitive. */
 object WatermarkPrefs {
     private const val FILE = "camera_ui_prefs"
-    private const val KEY_WATERMARK = "redmagic_watermark"
+    private const val KEY_WATERMARK = "camera_sentinel_watermark"
 
     fun enabled(context: Context): Boolean =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)

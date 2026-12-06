@@ -9,7 +9,7 @@ import android.graphics.Typeface
 import kotlin.math.min
 
 /**
- * RedMagic-style badge for saved copies.
+ * Camera Sentinel badge for saved copies.
  *
  * The badge is drawn in the bottom-left corner and scales with the photo size.
  * It is never drawn over the original capture: the camera writes the original
@@ -17,8 +17,8 @@ import kotlin.math.min
  */
 object PhotoWatermark {
 
-    private const val TEXT = "REDMAGIC"
-    private const val SUBTITLE = "SHOT ON"
+    private const val TEXT = "CAMERA SENTINEL"
+    private const val SUBTITLE = "SEEKER OF TRUTH"
     private const val BRAND_RED = 0xFFE60012.toInt()
 
     /** Returns a watermarked copy. The source bitmap is not modified. */

@@ -10,6 +10,7 @@ object CameraPrefs {
     private const val KEY_HISTOGRAM = "live_histogram"
     private const val KEY_GRID_STYLE = "grid_style"
     private const val KEY_NOISE_REDUCTION = "noise_reduction"
+    private const val KEY_HIGH_RES = "high_res_50mp"
 
     fun volumeShutterEnabled(context: Context): Boolean =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -63,6 +64,18 @@ object CameraPrefs {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_NOISE_REDUCTION, enabled)
+            .apply()
+    }
+
+    /** Uses the main rear sensor's maximum-resolution Camera2 path when the HAL exposes it. */
+    fun highResEnabled(context: Context): Boolean =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .getBoolean(KEY_HIGH_RES, true)
+
+    fun setHighResEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_HIGH_RES, enabled)
             .apply()
     }
 }

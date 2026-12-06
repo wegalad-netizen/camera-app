@@ -424,9 +424,9 @@
                         android:background="@color/surface_stroke" />
 
                     <Button
-                        android:id="@+id/filterRedMagic"
+                        android:id="@+id/filterSentinel"
                         style="@style/FilterChip"
-                        android:text="REDMAGIC" />
+                        android:text="Sentinel" />
 
                 </LinearLayout>
 
@@ -894,14 +894,14 @@
 
                     <TextView
                         style="@style/SettingsBody"
-                        android:text="Adds a subtle REDMAGIC badge to a separate saved copy. The original capture always stays clean." />
+                        android:text="Adds a subtle Camera Sentinel badge to a separate saved copy. The original capture always stays clean." />
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/watermarkSwitch"
                         android:layout_width="match_parent"
                         android:layout_height="48dp"
                         android:layout_marginTop="10dp"
-                        android:text="REDMAGIC watermark"
+                        android:text="Camera Sentinel watermark"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp"
                         app:thumbTint="@color/switch_thumb"
@@ -924,7 +924,23 @@
 
                     <TextView
                         style="@style/SettingsBody"
-                        android:text="Photos use the full 4:3 sensor area at JPEG 100 with hardware noise reduction by default. Video records at a high bitrate with stabilization and fast hardware noise reduction. Nubia's private AI camera pipeline is not available to third-party apps." />
+                        android:text="Stills use the physically largest rear sensor, full 4:3 sensor area, JPEG 100, and hardware noise reduction. Maximum still resolution asks for the largest size the sensor exposes, up to 50 MP, and every saved photo reports its real size. Video uses high-bitrate 4K/FHD with stabilization. Nubia's private AI pipeline is unavailable to third-party apps." />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/highResSwitch"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="10dp"
+                        android:text="Maximum still resolution (up to 50 MP)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        app:thumbTint="@color/switch_thumb"
+                        app:trackTint="@color/switch_track" />
+
+                    <TextView
+                        android:id="@+id/highResStatus"
+                        style="@style/SettingsBody"
+                        android:text="Checking main sensor..." />
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/noiseReductionSwitch"

@@ -7,6 +7,7 @@ import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.ImageFormat
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -40,6 +41,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraFilter
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
@@ -91,6 +94,7 @@ class MainActivity : AppCompatActivity() {
     private var videoCapture: VideoCapture<Recorder>? = null
     private var camera: Camera? = null
     private var cameraSelector: CameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
+    private var useFrontCamera = false
 
     // CameraX Extension mode: NONE / NIGHT / HDR / BOKEH (portrait)
     private var extensionMode: Int = ExtensionMode.NONE
@@ -105,6 +109,11 @@ class MainActivity : AppCompatActivity() {
     private var digitalOn = false
     private var noiseReductionOn = true
     private var noiseReductionMode = CameraMetadata.NOISE_REDUCTION_MODE_OFF
+    private var highResOn = true
+    private var maxResolutionActive = true
+    private var mainSensorMegapixels = 0.0
+    private var maxExposedStillSize: Size? = null
+    private var lastCaptureSize: Size? = null
     private var geminiMode: GeminiPrefs.Mode = GeminiPrefs.Mode.OFF
     private var aeAfLocked = false
     private var activeFilter = PhotoFilters.Filter.NONE
@@ -176,6 +185,7 @@ class MainActivity : AppCompatActivity() {
         histogramOn = CameraPrefs.histogramEnabled(this)
         gridStyle = GridOverlay.Style.fromKey(CameraPrefs.gridStyle(this))
         noiseReductionOn = CameraPrefs.noiseReductionEnabled(this)
+        highResOn = CameraPrefs.highResEnabled(this)
         onBackPressedDispatcher.addCallback(this, settingsBackCallback)
 
         // Wire controls
@@ -456,7 +466,7 @@ class MainActivity : AppCompatActivity() {
             watermarkOn = checked
             WatermarkPrefs.setEnabled(this, checked)
             toast(
-                if (checked) "REDMAGIC watermark on (separate copy)"
+                if (checked) "Camera Sentinel watermark on (separate copy)"
                 else "Watermark off"
             )
         }
@@ -475,6 +485,18 @@ class MainActivity : AppCompatActivity() {
             toast(
                 if (checked) "Noise reduction on \u00b7 rebuilding camera pipeline"
                 else "Noise reduction off"
+            )
+            if (!recording) startCamera()
+        }
+        binding.highResSwitch.isChecked = highResOn
+        binding.highResSwitch.setOnCheckedChangeListener { _, checked ->
+            highResOn = checked
+            CameraPrefs.setHighResEnabled(this, checked)
+            maxResolutionActive = true
+            updateQualityStatus()
+            toast(
+                if (checked) "Maximum still resolution on \u00b7 rebuilding camera"
+                else "Fast still mode on \u00b7 rebuilding camera"
             )
             if (!recording) startCamera()
         }
@@ -506,11 +528,12 @@ class MainActivity : AppCompatActivity() {
             "?"
         }
         binding.settingsVersion.text =
-            "CAMERA $versionName  \u00b7  ORIGINAL PHOTOS STAY CLEAN"
+            "CAMERA SENTINEL $versionName\nCREATED BY SEEKER OF TRUTH\nORIGINAL PHOTOS STAY CLEAN"
 
         applyGridStyle(gridStyle, animated = false)
         updateHorizonEnabled(animated = false)
         updateHistogramEnabled(animated = false)
+        updateQualityStatus()
     }
 
     private fun openSettingsPage() {
@@ -821,7 +844,7 @@ class MainActivity : AppCompatActivity() {
         PhotoFilters.Filter.INFERNO to binding.filterInferno,
         PhotoFilters.Filter.FROST to binding.filterFrost,
         PhotoFilters.Filter.NOIR to binding.filterNoir,
-        PhotoFilters.Filter.REDMAGIC to binding.filterRedMagic
+        PhotoFilters.Filter.SENTINEL to binding.filterSentinel
     )
 
     private fun setupFilters() {
@@ -840,14 +863,14 @@ class MainActivity : AppCompatActivity() {
         val buttons = filterButtons()
         buttons.forEach { (filter, button) ->
             val selected = filter == activeFilter
-            val brand = filter == PhotoFilters.Filter.REDMAGIC
+            val brand = filter == PhotoFilters.Filter.SENTINEL
             button.isSelected = selected
             button.setTextColor(
                 ContextCompat.getColor(
                     this,
                     when {
                         selected -> R.color.amber
-                        brand -> R.color.redmagic_red
+                        brand -> R.color.sentinel_red
                         else -> R.color.text_primary
                     }
                 )
@@ -949,8 +972,8 @@ class MainActivity : AppCompatActivity() {
         pulseLivePreview()
         if (filter == PhotoFilters.Filter.NONE) {
             toast(if (grading.isActive) "Live color grading" else "Filter off")
-        } else if (filter == PhotoFilters.Filter.REDMAGIC) {
-            toast("REDMAGIC signature look")
+        } else if (filter == PhotoFilters.Filter.SENTINEL) {
+            toast("Sentinel signature look")
         } else {
             toast("Live ${filter.label} preview")
         }
@@ -1068,8 +1091,8 @@ class MainActivity : AppCompatActivity() {
         val parts = mutableListOf<String>()
         if (activeFilter != PhotoFilters.Filter.NONE) parts.add(activeFilter.label)
         if (grading.isActive) parts.add("Color")
-        if (watermark && parts.none { it.equals("REDMAGIC", ignoreCase = true) }) {
-            parts.add("REDMAGIC")
+        if (watermark && parts.none { it.equals("Camera Sentinel", ignoreCase = true) }) {
+            parts.add("Camera Sentinel")
         }
         return if (parts.isEmpty()) "Original" else parts.joinToString(" + ")
     }
@@ -1078,7 +1101,7 @@ class MainActivity : AppCompatActivity() {
         val parts = mutableListOf<String>()
         if (activeFilter != PhotoFilters.Filter.NONE) parts.add(activeFilter.tag)
         if (grading.isActive) parts.add("graded")
-        if (watermark) parts.add("redmagic")
+        if (watermark) parts.add("sentinel")
         return if (parts.isEmpty()) "copy" else parts.distinct().joinToString("_")
     }
 
@@ -1092,7 +1115,25 @@ class MainActivity : AppCompatActivity() {
             PhotoFilters.readOrientation(it)
         } ?: android.media.ExifInterface.ORIENTATION_NORMAL
 
+        // The original stays at full resolution. The separate edited/watermarked
+        // copy is capped near 16 MP so a 50 MP source cannot exhaust the heap
+        // while filter, watermark, and encode copies coexist.
         var sampleSize = 1
+        try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(originalUri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            }
+            val pixels = bounds.outWidth.toLong() * bounds.outHeight.toLong()
+            while (pixels / (sampleSize.toLong() * sampleSize) > 16_000_000L &&
+                sampleSize < 8
+            ) {
+                sampleSize *= 2
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not measure photo for edited copy", e)
+        }
+
         while (true) {
             try {
                 val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
@@ -1111,7 +1152,7 @@ class MainActivity : AppCompatActivity() {
                     adjusted.recycle()
                 }
             } catch (e: OutOfMemoryError) {
-                if (sampleSize >= 4) throw e
+                if (sampleSize >= 8) throw e
                 sampleSize *= 2
                 System.gc()
             }
@@ -1315,7 +1356,136 @@ class MainActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    /**
+     * Picks the physically largest rear sensor instead of trusting enumeration order.
+     * On multi-camera phones this keeps stills, preview, and video on the 50 MP main
+     * sensor rather than a depth/macro/ultrawide auxiliary.
+     */
+    private fun mainBackCameraSelector(): CameraSelector =
+        CameraSelector.Builder()
+            .requireLensFacing(CameraSelector.LENS_FACING_BACK)
+            .addCameraFilter(object : CameraFilter {
+                override fun filter(cameraInfos: List<CameraInfo>): List<CameraInfo> {
+                    // CameraX calls retainAll on the returned list, so never return
+                    // the unmodifiable input list here.
+                    if (cameraInfos.size <= 1) return ArrayList(cameraInfos)
+                    val best = cameraInfos.maxByOrNull { sensorRank(it) }
+                        ?: return ArrayList(cameraInfos)
+                    return if (sensorRank(best) > 0.0) {
+                        arrayListOf(best)
+                    } else {
+                        ArrayList(cameraInfos)
+                    }
+                }
+            })
+            .build()
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun sensorRank(info: CameraInfo): Double = try {
+        val camera2 = Camera2CameraInfo.from(info)
+        val physical = camera2.getCameraCharacteristic(
+            CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE
+        )
+        val physicalArea = physical?.let { it.width.toDouble() * it.height.toDouble() } ?: 0.0
+        if (physicalArea > 0.0) {
+            physicalArea
+        } else {
+            val pixels = camera2.getCameraCharacteristic(
+                CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE
+            )
+            pixels?.let { it.width.toDouble() * it.height.toDouble() } ?: 0.0
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not score rear camera", e)
+        0.0
+    }
+
+    /** Reports the real sensor and HAL still sizes instead of assuming every phone is 50 MP. */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun updateMainSensorInfo(cameraProvider: ProcessCameraProvider) {
+        mainSensorMegapixels = 0.0
+        maxExposedStillSize = null
+        try {
+            val info = cameraSelector.filter(cameraProvider.availableCameraInfos).firstOrNull()
+                ?: return
+            val camera2 = Camera2CameraInfo.from(info)
+            camera2.getCameraCharacteristic(
+                CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE
+            )?.let { pixels ->
+                mainSensorMegapixels =
+                    pixels.width.toDouble() * pixels.height.toDouble() / 1_000_000.0
+            }
+            val map = camera2.getCameraCharacteristic(
+                CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP
+            ) ?: return
+            val sizes = mutableListOf<Size>()
+            map.getOutputSizes(ImageFormat.JPEG)?.let { sizes.addAll(it.toList()) }
+            map.getHighResolutionOutputSizes(ImageFormat.JPEG)?.let { sizes.addAll(it.toList()) }
+            maxExposedStillSize = sizes.maxByOrNull { it.width.toLong() * it.height.toLong() }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not read still-size capabilities", e)
+        }
+    }
+
+    private fun updateQualityStatus() {
+        if (!::binding.isInitialized) return
+        binding.highResSwitch.isChecked = highResOn
+        binding.highResStatus.text = qualityStatusText()
+    }
+
+    private fun qualityStatusText(): String {
+        val sensor = when {
+            useFrontCamera && mainSensorMegapixels > 0.0 ->
+                String.format(Locale.US, "Front sensor: %.1f MP", mainSensorMegapixels)
+            useFrontCamera -> "Front camera selected"
+            mainSensorMegapixels > 0.0 ->
+                String.format(Locale.US, "Main rear sensor: %.1f MP", mainSensorMegapixels)
+            else -> "Main rear camera selected"
+        }
+        val largest = maxExposedStillSize?.let {
+            " \u00b7 largest HAL still: ${formatMegapixels(it)} MP (${it.width}\u00d7${it.height})"
+        } ?: ""
+        val mode = when {
+            highResOn && maxResolutionActive -> "Maximum still resolution requested"
+            highResOn -> "Maximum still size unsupported here; using fast sizes"
+            else -> "Fast still mode (lower resolution, faster shots)"
+        }
+        val last = lastCaptureSize?.let {
+            "\nLast photo: ${formatMegapixels(it)} MP (${it.width}\u00d7${it.height})"
+        } ?: "\nNo photo taken this session"
+        return "$sensor$largest\n$mode$last"
+    }
+
+    private fun formatMegapixels(size: Size): String =
+        String.format(
+            Locale.US,
+            "%.1f",
+            size.width.toDouble() * size.height.toDouble() / 1_000_000.0
+        )
+
+    private fun readSavedImageSize(uri: Uri): Size? = try {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        if (options.outWidth > 0 && options.outHeight > 0) {
+            Size(options.outWidth, options.outHeight)
+        } else {
+            null
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not read saved photo size", e)
+        null
+    }
+
     private fun bindCamera(cameraProvider: ProcessCameraProvider) {
+        cameraSelector = if (useFrontCamera) {
+            CameraSelector.DEFAULT_FRONT_CAMERA
+        } else {
+            mainBackCameraSelector()
+        }
+        maxResolutionActive = true
+        updateMainSensorInfo(cameraProvider)
+        updateQualityStatus()
+
         val preview = Preview.Builder()
             .setResolutionSelector(previewResolution())
             .build().also {
@@ -1380,7 +1550,7 @@ class MainActivity : AppCompatActivity() {
                 filter = activeFilter
                 grading = this@MainActivity.grading
                 live = this@MainActivity.isLookActive()
-                mirror = cameraSelector == CameraSelector.DEFAULT_FRONT_CAMERA
+                mirror = useFrontCamera
                 histogramEnabled = this@MainActivity.histogramOn
             }
             filteredPreviewAnalyzer = analyzer
@@ -1400,19 +1570,40 @@ class MainActivity : AppCompatActivity() {
                 .apply { setAnalyzer(cameraExecutor, analyzer) }
             camera = provider.bindToLifecycle(this, selector, preview, imageCapture, videoCapture, imageAnalysis)
         } catch (e: Exception) {
-            Log.e(TAG, "3-use-case binding failed; falling back to photo only", e)
-            try {
-                provider.unbindAll()
-                val p = Preview.Builder().setResolutionSelector(previewResolution()).build().also {
-                    it.setSurfaceProvider(binding.previewView.surfaceProvider)
+            Log.e(TAG, "Full camera binding failed", e)
+            var rebound = false
+            if (highResOn && maxResolutionActive) {
+                try {
+                    maxResolutionActive = false
+                    provider.unbindAll()
+                    imageCapture = buildImageCapture(provider, selector)
+                    val p = Preview.Builder().setResolutionSelector(previewResolution()).build().also {
+                        it.setSurfaceProvider(binding.previewView.surfaceProvider)
+                    }
+                    camera = provider.bindToLifecycle(
+                        this, selector, p, imageCapture, videoCapture, imageAnalysis
+                    )
+                    rebound = true
+                    Log.w(TAG, "High-res stills unsupported with this use-case mix; using fast sizes")
+                } catch (eFast: Exception) {
+                    Log.e(TAG, "Fast-size rebind failed", eFast)
                 }
-                camera = provider.bindToLifecycle(this, fallback, p, imageCapture, imageAnalysis)
-                videoCapture = null
-            } catch (e2: Exception) {
-                Log.e(TAG, "Camera binding failed", e2)
-                toast("Failed to start camera")
+            }
+            if (!rebound) {
+                try {
+                    provider.unbindAll()
+                    val p = Preview.Builder().setResolutionSelector(previewResolution()).build().also {
+                        it.setSurfaceProvider(binding.previewView.surfaceProvider)
+                    }
+                    camera = provider.bindToLifecycle(this, fallback, p, imageCapture, imageAnalysis)
+                    videoCapture = null
+                } catch (e2: Exception) {
+                    Log.e(TAG, "Camera binding failed", e2)
+                    toast("Failed to start camera")
+                }
             }
         }
+        updateQualityStatus()
         updateZoomUi(camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f)
         updateExposureControls()
         applyPreviewNoiseReduction()
@@ -1442,9 +1633,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun switchCamera() {
-        cameraSelector =
-            if (cameraSelector == CameraSelector.DEFAULT_BACK_CAMERA) CameraSelector.DEFAULT_FRONT_CAMERA
-            else CameraSelector.DEFAULT_BACK_CAMERA
+        useFrontCamera = !useFrontCamera
         startCamera()
     }
 
@@ -1590,12 +1779,29 @@ class MainActivity : AppCompatActivity() {
             )
             .build()
 
-    /** Full 4:3 sensor area instead of a cropped 16:9 frame. */
-    private fun photoResolution(): ResolutionSelector =
-        ResolutionSelector.Builder()
+    /** Full sensor area instead of a cropped 16:9 frame; the largest still wins in 50 MP mode. */
+    private fun photoResolution(): ResolutionSelector {
+        val wantLargest = highResOn && maxResolutionActive
+        val builder = ResolutionSelector.Builder()
             .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
             .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
-            .build()
+            .setAllowedResolutionMode(
+                if (wantLargest) {
+                    ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE
+                } else {
+                    ResolutionSelector.PREFER_CAPTURE_RATE_OVER_HIGHER_RESOLUTION
+                }
+            )
+        if (wantLargest) {
+            // 50 MP sensors often report e.g. 8120x6180, which CameraX's strict
+            // 4:3 grouping does not treat as 4:3. Sort by area so the full sensor
+            // still is preferred over a smaller 4:3 stream.
+            builder.setResolutionFilter { sizes, _ ->
+                sizes.sortedByDescending { it.width.toLong() * it.height.toLong() }
+            }
+        }
+        return builder.build()
+    }
 
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     private fun buildImageCapture(
@@ -2024,11 +2230,18 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getMainExecutor(this),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    if (isLookActive() || watermarkOn) {
-                        showCameraHud("SAVED \u00b7 ORIGINAL KEPT", 1400L)
-                    } else {
-                        showCameraHud("SAVED", 1100L)
+                    val savedSize = output.savedUri?.let { readSavedImageSize(it) }
+                    if (savedSize != null) {
+                        lastCaptureSize = savedSize
+                        updateQualityStatus()
                     }
+                    val resolution = savedSize?.let { " \u00b7 ${formatMegapixels(it)} MP" } ?: ""
+                    val keepOriginal = if (isLookActive() || watermarkOn) {
+                        " \u00b7 ORIGINAL KEPT"
+                    } else {
+                        ""
+                    }
+                    showCameraHud("SAVED$resolution$keepOriginal", 1600L)
                     output.savedUri?.let { saveEditedCopy(it, name) }
                     applyGemini(output.savedUri)
                 }

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Camera</string>
+    <string name="app_name">Camera Sentinel</string>
+    <string name="app_creator">Seeker of Truth</string>
     <string name="take_photo">Take photo</string>
     <string name="switch_camera">Switch</string>
     <string name="record_video">Record</string>
