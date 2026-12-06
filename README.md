@@ -22,6 +22,7 @@ Features:
 - Optical/electronic stabilization (on by default) and optional preview stabilizer
 - 4K video with FHD fallback, high-bitrate encoding, and no filter work while recording
 - Full 4:3 sensor photos at JPEG 100 with hardware noise reduction on by default
+- Fast hardware noise reduction for the live preview and video, plus 40 Mbps recording
 - 1080p preview and cached filter matrices reduce heat and leave headroom for capture
 - Originals and edited copies are saved to `Pictures/CameraApp`
 

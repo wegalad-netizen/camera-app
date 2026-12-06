@@ -1415,7 +1415,30 @@ class MainActivity : AppCompatActivity() {
         }
         updateZoomUi(camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f)
         updateExposureControls()
+        applyPreviewNoiseReduction()
         applyStabilization(stabilizerOn)
+    }
+
+    /** FAST noise reduction is intended for preview/video and keeps the frame rate up. */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun applyPreviewNoiseReduction() {
+        val cam = camera ?: return
+        if (!noiseReductionOn || extensionMode != ExtensionMode.NONE) return
+        try {
+            val modes = Camera2CameraInfo.from(cam.cameraInfo).getCameraCharacteristic(
+                CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES
+            )
+            if (modes?.contains(CameraMetadata.NOISE_REDUCTION_MODE_FAST) != true) return
+            val options = CaptureRequestOptions.Builder()
+                .setCaptureRequestOption(
+                    CaptureRequest.NOISE_REDUCTION_MODE,
+                    CameraMetadata.NOISE_REDUCTION_MODE_FAST
+                )
+                .build()
+            Camera2CameraControl.from(cam.cameraControl).addCaptureRequestOptions(options)
+        } catch (e: Exception) {
+            Log.w(TAG, "Preview noise reduction unavailable", e)
+        }
     }
 
     private fun switchCamera() {
@@ -1628,9 +1651,9 @@ class MainActivity : AppCompatActivity() {
         !noiseReductionOn -> "Off \u00b7 camera default processing"
         extensionMode != ExtensionMode.NONE -> "Using the selected camera mode's own processing"
         noiseReductionMode == CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY ->
-            "High-quality hardware mode \u00b7 may take a little longer"
+            "Stills: high quality \u00b7 Video: fast hardware mode"
         noiseReductionMode == CameraMetadata.NOISE_REDUCTION_MODE_FAST ->
-            "Fast hardware mode \u00b7 high-quality mode not reported"
+            "Hardware noise reduction \u00b7 fast mode"
         else -> "Camera default processing \u00b7 mode not exposed"
     }
 

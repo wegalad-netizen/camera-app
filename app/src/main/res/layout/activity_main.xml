@@ -924,7 +924,7 @@
 
                     <TextView
                         style="@style/SettingsBody"
-                        android:text="Photos use the full 4:3 sensor area at JPEG 100 with hardware noise reduction by default. Video records at a high bitrate with stabilization on. Nubia's private AI camera pipeline is not available to third-party apps." />
+                        android:text="Photos use the full 4:3 sensor area at JPEG 100 with hardware noise reduction by default. Video records at a high bitrate with stabilization and fast hardware noise reduction. Nubia's private AI camera pipeline is not available to third-party apps." />
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/noiseReductionSwitch"
