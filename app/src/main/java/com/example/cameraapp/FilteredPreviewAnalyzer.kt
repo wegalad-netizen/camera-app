@@ -43,6 +43,11 @@ class FilteredPreviewAnalyzer(
     private var lastFrameAt = 0L
     private var lastHistogramAt = 0L
 
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var cachedColorFilter: ColorMatrixColorFilter? = null
+    private var cachedFilter: PhotoFilters.Filter? = null
+    private var cachedGrading: ColorGrading? = null
+
     override fun analyze(image: ImageProxy) {
         try {
             // Keeps the optional digital stabilizer fed from the same frames.
@@ -57,8 +62,10 @@ class FilteredPreviewAnalyzer(
 
             val active = filter
             val grade = grading
-            if (!live || (active == PhotoFilters.Filter.NONE && !grade.isActive)) return
+            if (!live) return
 
+            // Reuse the colour filter while the look is unchanged.
+            val colorFilter = colorFilterFor(active, grade) ?: return
             if (processing || now - lastFrameAt < MIN_FRAME_INTERVAL_MS) return
             processing = true
             lastFrameAt = now
@@ -66,25 +73,21 @@ class FilteredPreviewAnalyzer(
             try {
                 val rotation = image.imageInfo.rotationDegrees
                 val source = image.toBitmap()
-                val transform = Matrix()
-                if (rotation != 0) transform.postRotate(rotation.toFloat())
-                if (mirror) transform.postScale(-1f, 1f)
-
                 val upright =
-                    if (rotation == 0 && !mirror) source
-                    else Bitmap.createBitmap(source, 0, 0, source.width, source.height, transform, true)
+                    if (rotation == 0 && !mirror) {
+                        source
+                    } else {
+                        val transform = Matrix()
+                        if (rotation != 0) transform.postRotate(rotation.toFloat())
+                        if (mirror) transform.postScale(-1f, 1f)
+                        Bitmap.createBitmap(
+                            source, 0, 0, source.width, source.height, transform, true
+                        )
+                    }
                 if (upright !== source) source.recycle()
 
-                val matrix = grade.combinedWith(active)
-                if (matrix == null) {
-                    if (!upright.isRecycled) upright.recycle()
-                    return
-                }
-
                 val output = Bitmap.createBitmap(upright.width, upright.height, Bitmap.Config.ARGB_8888)
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                    colorFilter = ColorMatrixColorFilter(matrix)
-                }
+                paint.colorFilter = colorFilter
                 Canvas(output).drawBitmap(upright, 0f, 0f, paint)
                 if (!upright.isRecycled) upright.recycle()
 
@@ -97,6 +100,18 @@ class FilteredPreviewAnalyzer(
         } finally {
             image.close()
         }
+    }
+
+    private fun colorFilterFor(
+        filter: PhotoFilters.Filter,
+        grade: ColorGrading
+    ): ColorMatrixColorFilter? {
+        if (filter == cachedFilter && grade == cachedGrading) return cachedColorFilter
+        cachedFilter = filter
+        cachedGrading = grade
+        val matrix = grade.combinedWith(filter)
+        cachedColorFilter = matrix?.let { ColorMatrixColorFilter(it) }
+        return cachedColorFilter
     }
 
     /**

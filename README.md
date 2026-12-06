@@ -14,14 +14,26 @@ Features:
 - Three composition grids: 3x3, golden ratio, and center crosshair
 - Animated zoom HUD, spring zoom presets, and a capture pulse + saved HUD
 - RedMagic watermark on a separate saved copy; the original stays clean
-- Right-side Settings page for updates, watermark, viewfinder, Gemini, and shutter
+- Right-side Settings page for updates, watermark, quality, viewfinder, Gemini, and shutter
 - Photo capture, front/back camera, flash, torch, timer, burst, and grid
 - Optional volume-key shutter for photo capture and stopping video
 - Haptic, spring-based control motion and a soft viewfinder vignette
 - Night, HDR, Portrait, Auto, and Face Retouch extension modes when supported
-- Optical/electronic stabilization and optional preview stabilizer
-- 4K video with FHD fallback (video is unfiltered)
+- Optical/electronic stabilization (on by default) and optional preview stabilizer
+- 4K video with FHD fallback, high-bitrate encoding, and no filter work while recording
+- Full 4:3 sensor photos at JPEG 100 with hardware noise reduction on by default
+- 1080p preview and cached filter matrices reduce heat and leave headroom for capture
 - Originals and edited copies are saved to `Pictures/CameraApp`
+
+## Image quality on a Nubia V80 Design
+
+The app uses Android's public CameraX/Camera2 pipeline, which still uses the
+phone's camera HAL and hardware noise reduction. Nubia's private AI camera
+pipeline is only available to the stock Nubia camera app and is not exposed to
+third-party apps. When the sensor reports support, the app requests
+high-quality multi-frame noise reduction, full-sensor 4:3 stills, and a high
+video bitrate. Night/HDR/Portrait extension modes are used when the phone
+advertises them.
 
 ## Building
 

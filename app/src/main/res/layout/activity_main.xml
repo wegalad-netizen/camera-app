@@ -910,6 +910,41 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/settingsQualityCard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_settings_card"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        style="@style/SettingsSection"
+                        android:text="Photo &amp; video quality" />
+
+                    <TextView
+                        style="@style/SettingsBody"
+                        android:text="Photos use the full 4:3 sensor area at JPEG 100 with hardware noise reduction by default. Video records at a high bitrate with stabilization on. Nubia's private AI camera pipeline is not available to third-party apps." />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/noiseReductionSwitch"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="10dp"
+                        android:text="Noise reduction (recommended)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        app:thumbTint="@color/switch_thumb"
+                        app:trackTint="@color/switch_track" />
+
+                    <TextView
+                        android:id="@+id/noiseReductionStatus"
+                        style="@style/SettingsBody"
+                        android:text="Checking camera support..." />
+
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/settingsViewfinderCard"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

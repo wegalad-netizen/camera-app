@@ -50,9 +50,11 @@ import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.extensions.ExtensionMode
@@ -99,8 +101,10 @@ class MainActivity : AppCompatActivity() {
     private var flashMode: Int = ImageCapture.FLASH_MODE_OFF
     private var timerSeconds = 0
     private var burstCount = 1
-    private var stabilizerOn = false
+    private var stabilizerOn = true
     private var digitalOn = false
+    private var noiseReductionOn = true
+    private var noiseReductionMode = CameraMetadata.NOISE_REDUCTION_MODE_OFF
     private var geminiMode: GeminiPrefs.Mode = GeminiPrefs.Mode.OFF
     private var aeAfLocked = false
     private var activeFilter = PhotoFilters.Filter.NONE
@@ -171,6 +175,7 @@ class MainActivity : AppCompatActivity() {
         horizonOn = CameraPrefs.horizonLevelEnabled(this)
         histogramOn = CameraPrefs.histogramEnabled(this)
         gridStyle = GridOverlay.Style.fromKey(CameraPrefs.gridStyle(this))
+        noiseReductionOn = CameraPrefs.noiseReductionEnabled(this)
         onBackPressedDispatcher.addCallback(this, settingsBackCallback)
 
         // Wire controls
@@ -422,7 +427,8 @@ class MainActivity : AppCompatActivity() {
         binding.torchButton.text = "Torch"
         binding.gridButton.text = gridStyle.label
         binding.burstButton.text = "Burst"
-        binding.stabilizerButton.text = "Stabilizer"
+        binding.stabilizerButton.text = if (stabilizerOn) "Stab: On" else "Stabilizer"
+        setControlActive(binding.stabilizerButton, stabilizerOn, R.color.text_secondary)
         binding.digitalStabilizerButton.text = "Digital"
         updateZoomUi(1f)
         binding.exposureValue.text = "0.0"
@@ -459,6 +465,18 @@ class MainActivity : AppCompatActivity() {
             volumeShutterOn = checked
             CameraPrefs.setVolumeShutterEnabled(this, checked)
             toast(if (checked) "Volume-key shutter on" else "Volume keys control media volume")
+        }
+        binding.noiseReductionSwitch.isChecked = noiseReductionOn
+        binding.noiseReductionStatus.text = noiseReductionSummary()
+        binding.noiseReductionSwitch.setOnCheckedChangeListener { _, checked ->
+            noiseReductionOn = checked
+            CameraPrefs.setNoiseReductionEnabled(this, checked)
+            binding.noiseReductionStatus.text = noiseReductionSummary()
+            toast(
+                if (checked) "Noise reduction on \u00b7 rebuilding camera pipeline"
+                else "Noise reduction off"
+            )
+            if (!recording) startCamera()
         }
         binding.horizonLevelSwitch.isChecked = horizonOn
         binding.horizonLevelSwitch.setOnCheckedChangeListener { _, checked ->
@@ -529,6 +547,7 @@ class MainActivity : AppCompatActivity() {
         val cards = listOf(
             binding.settingsUpdatesCard,
             binding.settingsWatermarkCard,
+            binding.settingsQualityCard,
             binding.settingsViewfinderCard,
             binding.settingsHardwareCard,
             binding.settingsGeminiCard
@@ -633,7 +652,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateHistogramEnabled(animated: Boolean) {
-        filteredPreviewAnalyzer?.histogramEnabled = histogramOn
+        filteredPreviewAnalyzer?.histogramEnabled = histogramOn && !recording
         updateHudBottomMargin()
         val view = binding.histogramView
         view.animate().cancel()
@@ -957,6 +976,7 @@ class MainActivity : AppCompatActivity() {
             it.grading = grading
             it.live = active
         }
+        filteredPreviewAnalyzer?.live = active && !recording
         if (active) {
             if (!recording && !paused) binding.liveFilterView.visibility = View.VISIBLE
         } else {
@@ -1112,7 +1132,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 val stream = contentResolver.openOutputStream(target)
                     ?: throw IllegalStateException("Could not open output")
-                stream.use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+                stream.use { bitmap.compress(Bitmap.CompressFormat.JPEG, 100, it) }
             } catch (e: Exception) {
                 contentResolver.delete(target, null, null)
                 throw e
@@ -1125,7 +1145,7 @@ class MainActivity : AppCompatActivity() {
             )
             if (!dir.exists() && !dir.mkdirs()) throw IllegalStateException("Could not create folder")
             val file = File(dir, displayName)
-            FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+            FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 100, it) }
             MediaScannerConnection.scanFile(this, arrayOf(file.absolutePath), arrayOf("image/jpeg"), null)
         }
     }
@@ -1297,21 +1317,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindCamera(cameraProvider: ProcessCameraProvider) {
         val preview = Preview.Builder()
-            .setResolutionSelector(highestResolution())
+            .setResolutionSelector(previewResolution())
             .build().also {
             it.setSurfaceProvider(binding.previewView.surfaceProvider)
         }
 
-        imageCapture = ImageCapture.Builder()
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-            .setResolutionSelector(highestResolution())
-            .build()
-            .apply { flashMode = this@MainActivity.flashMode }
+        imageCapture = buildImageCapture(cameraProvider, cameraSelector)
+        binding.noiseReductionStatus.text = noiseReductionSummary()
 
         val recorder = Recorder.Builder()
             .setQualitySelector(
                 QualitySelector.from(Quality.UHD, FallbackStrategy.higherQualityOrLowerThan(Quality.FHD))
             )
+            .setTargetVideoEncodingBitRate(VIDEO_BITRATE)
             .build()
         videoCapture = VideoCapture.withOutput(recorder)
 
@@ -1385,7 +1403,7 @@ class MainActivity : AppCompatActivity() {
             Log.e(TAG, "3-use-case binding failed; falling back to photo only", e)
             try {
                 provider.unbindAll()
-                val p = Preview.Builder().setResolutionSelector(highestResolution()).build().also {
+                val p = Preview.Builder().setResolutionSelector(previewResolution()).build().also {
                     it.setSurfaceProvider(binding.previewView.surfaceProvider)
                 }
                 camera = provider.bindToLifecycle(this, fallback, p, imageCapture, imageAnalysis)
@@ -1537,28 +1555,126 @@ class MainActivity : AppCompatActivity() {
         applyStabilization(stabilizerOn)
     }
 
-    private fun highestResolution(): ResolutionSelector =
+    /** The display only needs a 1080p preview; leaving the sensor headroom for photos and 4K video. */
+    private fun previewResolution(): ResolutionSelector =
         ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(
+                ResolutionStrategy(
+                    Size(1920, 1080),
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                )
+            )
+            .build()
+
+    /** Full 4:3 sensor area instead of a cropped 16:9 frame. */
+    private fun photoResolution(): ResolutionSelector =
+        ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
             .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
             .build()
 
     @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun buildImageCapture(
+        cameraProvider: ProcessCameraProvider,
+        selector: CameraSelector
+    ): ImageCapture {
+        val builder = ImageCapture.Builder()
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+            .setJpegQuality(100)
+            .setResolutionSelector(photoResolution())
+
+        // Vendor extensions such as Night/HDR bring their own multi-frame pipeline.
+        if (noiseReductionOn && extensionMode == ExtensionMode.NONE) {
+            noiseReductionMode = resolveNoiseReductionMode(cameraProvider, selector)
+            if (noiseReductionMode != CameraMetadata.NOISE_REDUCTION_MODE_OFF) {
+                Camera2Interop.Extender(builder).setCaptureRequestOption(
+                    CaptureRequest.NOISE_REDUCTION_MODE,
+                    noiseReductionMode
+                )
+            }
+        } else {
+            noiseReductionMode = CameraMetadata.NOISE_REDUCTION_MODE_OFF
+        }
+
+        return builder.build().apply { flashMode = this@MainActivity.flashMode }
+    }
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun resolveNoiseReductionMode(
+        cameraProvider: ProcessCameraProvider,
+        selector: CameraSelector
+    ): Int {
+        return try {
+            val info = selector.filter(cameraProvider.availableCameraInfos).firstOrNull()
+                ?: return CameraMetadata.NOISE_REDUCTION_MODE_OFF
+            val modes = Camera2CameraInfo.from(info).getCameraCharacteristic(
+                CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES
+            ) ?: return CameraMetadata.NOISE_REDUCTION_MODE_OFF
+            when {
+                modes.contains(CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY) ->
+                    CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY
+                modes.contains(CameraMetadata.NOISE_REDUCTION_MODE_FAST) ->
+                    CameraMetadata.NOISE_REDUCTION_MODE_FAST
+                else -> CameraMetadata.NOISE_REDUCTION_MODE_OFF
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Noise reduction capability unavailable", e)
+            CameraMetadata.NOISE_REDUCTION_MODE_OFF
+        }
+    }
+
+    private fun noiseReductionSummary(): String = when {
+        !noiseReductionOn -> "Off \u00b7 camera default processing"
+        extensionMode != ExtensionMode.NONE -> "Using the selected camera mode's own processing"
+        noiseReductionMode == CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY ->
+            "High-quality hardware mode \u00b7 may take a little longer"
+        noiseReductionMode == CameraMetadata.NOISE_REDUCTION_MODE_FAST ->
+            "Fast hardware mode \u00b7 high-quality mode not reported"
+        else -> "Camera default processing \u00b7 mode not exposed"
+    }
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     private fun applyStabilization(enabled: Boolean) {
         val cam = camera ?: return
-        val videoMode =
-            if (enabled) CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
-            else CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
-        val opticalMode =
-            if (enabled) CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON
-            else CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF
+        val info = Camera2CameraInfo.from(cam.cameraInfo)
+        val videoModes = info.getCameraCharacteristic(
+            CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES
+        )
+        val opticalModes = info.getCameraCharacteristic(
+            CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION
+        )
+        val videoSupported =
+            videoModes?.contains(CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true
+        val opticalSupported =
+            opticalModes?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
+        if (enabled && !videoSupported && !opticalSupported) {
+            Log.w(TAG, "Stabilization not exposed by this camera")
+            stabilizerOn = false
+            binding.stabilizerButton.text = "Stabilizer"
+            setControlActive(binding.stabilizerButton, false, R.color.text_secondary)
+            return
+        }
 
         val options = CaptureRequestOptions.Builder()
-            .setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, videoMode)
-            .setCaptureRequestOption(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, opticalMode)
-            .build()
+        if (videoSupported) {
+            options.setCaptureRequestOption(
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                if (enabled) CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
+                else CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            )
+        }
+        if (opticalSupported) {
+            options.setCaptureRequestOption(
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                if (enabled) CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON
+                else CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF
+            )
+        }
 
         try {
-            Camera2CameraControl.from(cam.cameraControl).addCaptureRequestOptions(options)
+            Camera2CameraControl.from(cam.cameraControl)
+                .addCaptureRequestOptions(options.build())
         } catch (e: Exception) {
             Log.e(TAG, "Stabilization not supported", e)
         }
@@ -1904,6 +2020,19 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- Video recording ----------
 
+    /** Frees the analysis/filter pipeline while the encoder needs CPU and bandwidth. */
+    private fun pauseAnalysisForRecording() {
+        filteredPreviewAnalyzer?.live = false
+        filteredPreviewAnalyzer?.histogramEnabled = false
+        digitalStabilizer.active = false
+    }
+
+    private fun resumeAnalysisAfterRecording() {
+        filteredPreviewAnalyzer?.live = isLookActive()
+        filteredPreviewAnalyzer?.histogramEnabled = histogramOn
+        digitalStabilizer.active = digitalOn
+    }
+
     private fun toggleRecording() {
         if (recording) stopRecording() else startRecording()
     }
@@ -1939,6 +2068,7 @@ class MainActivity : AppCompatActivity() {
             when (event) {
                 is VideoRecordEvent.Start -> {
                     recording = true
+                    pauseAnalysisForRecording()
                     setRecordButtonState(true, animated = true)
                     beginRecordingIndicator()
                 }
@@ -1953,6 +2083,7 @@ class MainActivity : AppCompatActivity() {
                     activeRecording = null
                     endRecordingIndicator()
                     setRecordButtonState(false, animated = true)
+                    resumeAnalysisAfterRecording()
                     if (isLookActive() && !paused) {
                         binding.liveFilterView.visibility = View.VISIBLE
                     }
@@ -2165,5 +2296,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "CameraApp"
+
+        // High-bitrate video keeps 4K/FHD detail instead of heavy compression.
+        private const val VIDEO_BITRATE = 40_000_000
     }
 }
